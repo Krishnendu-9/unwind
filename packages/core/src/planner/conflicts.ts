@@ -127,10 +127,24 @@ function pick(
   return values;
 }
 
+export interface Ordered {
+  draft: Draft;
+  /** Writes in the same step don't depend on each other. Lower steps run first. */
+  step: number;
+}
+
 export interface Settled {
   /** Drafts that go ahead, in the order they must run. */
-  ordered: Draft[];
+  ordered: Ordered[];
   deferConstraints: boolean;
+}
+
+/** Thrown when the answers given can't be carried out together. */
+export class InvalidAnswersError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'InvalidAnswersError';
+  }
 }
 
 /**
@@ -151,6 +165,27 @@ export function settle(drafts: readonly Draft[], snapshot: Snapshot): Settled {
   }
 }
 
+/** Orders the drafts that go ahead once a person has answered. `chosen` is part of `drafts`. */
+export function arrange(
+  chosen: readonly Draft[],
+  drafts: readonly Draft[],
+  snapshot: Snapshot,
+): Settled {
+  const dependencies = findDependencies(drafts, snapshot);
+  const goingAhead = new GoingAhead(chosen);
+  const blocked = chosen.find((draft) =>
+    blockedBy(draft, dependencies.get(draft) ?? [], goingAhead, snapshot),
+  );
+  const { stuck, ...settled } = orderDrafts(goingAhead, dependencies, snapshot);
+  const problem = blocked ?? stuck[0];
+  if (problem) {
+    throw new InvalidAnswersError(
+      `${problem.table} ${problem.pk} can't be restored with these answers, because it depends on another row that they leave as it is`,
+    );
+  }
+  return settled;
+}
+
 function block(draft: Draft, reason: AskReason): void {
   draft.ask = reason;
   draft.write = null;
@@ -162,23 +197,31 @@ function blockUntilStable(
   snapshot: Snapshot,
 ): GoingAhead {
   for (;;) {
-    const goingAhead = new GoingAhead(drafts);
-    let blocked = false;
+    const possible = new GoingAhead(drafts.filter(({ write }) => write));
+    const goingAhead = new GoingAhead(drafts.filter(({ write, ask }) => write && !ask));
+    let changed = false;
     for (const draft of drafts) {
-      const reason =
-        draft.write && blockedBy(draft, dependencies.get(draft) ?? [], goingAhead, snapshot);
+      if (!draft.write) {
+        continue;
+      }
+      const needs = dependencies.get(draft) ?? [];
+      const reason = blockedBy(draft, needs, possible, snapshot);
       if (reason) {
         block(draft, reason);
-        blocked = true;
+        changed = true;
+      } else if (!draft.ask && blockedBy(draft, needs, goingAhead, snapshot)) {
+        // It can go ahead, but only if a person decides that another row does too.
+        draft.ask = 'needs_other_answer';
+        changed = true;
       }
     }
-    if (!blocked) {
+    if (!changed) {
       return goingAhead;
     }
   }
 }
 
-/** Looks up the drafts that go ahead without a question. */
+/** Looks up a set of drafts, assuming that they all go ahead. */
 class GoingAhead {
   readonly byRow = new Map<string, Draft[]>();
   readonly #reinserts = new Map<string, Draft[]>();
@@ -186,12 +229,9 @@ class GoingAhead {
 
   constructor(drafts: readonly Draft[]) {
     for (const draft of drafts) {
-      if (!draft.write || draft.ask !== null) {
-        continue;
-      }
       const key = rowKey(draft.table, draft.pk);
       this.byRow.set(key, [...(this.byRow.get(key) ?? []), draft]);
-      if (draft.write.kind === 'reinsert_row') {
+      if (draft.write?.kind === 'reinsert_row') {
         const list = this.#reinserts.get(draft.table);
         if (list) {
           list.push(draft);
@@ -292,7 +332,9 @@ function orderDrafts(
   }
   const draftsOf = (key: string): Draft[] => goingAhead.byRow.get(key) ?? [];
   return {
-    ordered: result.ordered.flatMap(draftsOf),
+    ordered: result.ordered.flatMap(({ key, step }) =>
+      draftsOf(key).map((draft) => ({ draft, step })),
+    ),
     stuck: result.stuck.flatMap(draftsOf),
     deferConstraints: deferConstraints && result.stuck.length === 0,
   };
@@ -317,7 +359,10 @@ function rowsBefore(
 type Edges = Map<string, Set<string>>;
 
 /** Keeps the original order wherever the dependencies allow it, so the result never varies. */
-function topologicalOrder(edges: Edges): { ordered: string[]; stuck: string[] } {
+function topologicalOrder(edges: Edges): {
+  ordered: { key: string; step: number }[];
+  stuck: string[];
+} {
   const waitingFor = new Map<string, number>();
   const followers = new Map<string, string[]>();
   for (const [key, before] of edges) {
@@ -331,17 +376,19 @@ function topologicalOrder(edges: Edges): { ordered: string[]; stuck: string[] } 
       }
     }
   }
-  const ordered = [...edges.keys()].filter((key) => waitingFor.get(key) === 0);
+  const ordered = [...edges.keys()]
+    .filter((key) => waitingFor.get(key) === 0)
+    .map((key) => ({ key, step: 0 }));
   // `ordered` grows while this runs: each finished row can free others.
-  for (const key of ordered) {
+  for (const { key, step } of ordered) {
     for (const follower of followers.get(key) ?? []) {
       const left = (waitingFor.get(follower) ?? 0) - 1;
       waitingFor.set(follower, left);
       if (left === 0) {
-        ordered.push(follower);
+        ordered.push({ key: follower, step: step + 1 });
       }
     }
   }
-  const done = new Set(ordered);
+  const done = new Set(ordered.map(({ key }) => key));
   return { ordered, stuck: [...edges.keys()].filter((key) => !done.has(key)) };
 }

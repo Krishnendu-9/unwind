@@ -1,3 +1,4 @@
+import type { ApplyResult } from '../apply.js';
 import type { AskItem, Plan, PlanItem, Write, WriteItem } from './plan-types.js';
 import { isNegative, type JsonText } from './values.js';
 import { count, NOTES, plain, showActor, showValue } from './words.js';
@@ -80,6 +81,44 @@ export function renderPlan(plan: Plan, options: RenderOptions = {}): string {
   lines.push(...warnings.map(({ message }) => `ℹ️  ${message}`));
   if (items.length === 0) {
     lines.push('There is nothing to undo.');
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+/** Writes the outcome of an undo as text: what changed, what was left, and why. */
+export function renderResult(result: ApplyResult): string {
+  const { id } = result.plan.action;
+  const nothing = 'Nothing was changed.';
+  switch (result.status) {
+    case 'stale':
+      return `Action ${id} was not undone, because something changed after the preview. ${nothing} Look at the new preview and decide again.\n`;
+    case 'failed':
+      return `Action ${id} was not undone. ${nothing}\nReason: ${result.reason}\n`;
+    case 'unchanged':
+      return `There was nothing to write for action ${id}. ${nothing}\n`;
+    case 'already_undone':
+      return `${result.plan.warnings.map(({ message }) => message).join('\n')} ${nothing}\n`;
+    case 'applied':
+      break;
+  }
+  const lines = [`Action ${id} was undone. This undo is action ${result.undoActionId}.`, ''];
+  for (const group of groupBy(result.written, (item) => [item.kind, item.table, columnOf(item)])) {
+    lines.push(`✅ ${describeWrites(group)}`);
+  }
+  for (const group of groupBy(result.kept, ({ groupId }) => [groupId])) {
+    const question = result.plan.groups.find((candidate) => candidate.id === group[0]?.groupId);
+    if (question) {
+      const some = group.length < question.itemIds.length ? ` (${group.length} of them)` : '';
+      lines.push(`⚠️  Left as it was${some}: ${question.title}`);
+    }
+  }
+  for (const { table, rows } of result.sideEffects) {
+    lines.push(`ℹ️  App triggers also changed ${count(rows, table)}`);
+  }
+  if (result.lateCopies.length > 0) {
+    lines.push(
+      `ℹ️  ${result.lateCopies.length} copies of the wrong value were saved while the undo ran. Preview action ${id} again to see them.`,
+    );
   }
   return `${lines.join('\n')}\n`;
 }

@@ -1,0 +1,282 @@
+import pg, { type Pool, type PoolClient } from 'pg';
+import { loadSnapshot, sameColumns } from './loader.js';
+import { plan } from './plan-action.js';
+import { InvalidAnswersError } from './planner/conflicts.js';
+import type { Answer, AskItem, Plan, WriteItem } from './planner/plan-types.js';
+import { findLateCopies, planUndo, writesToApply, type LateCopy } from './planner/plan.js';
+import { rowKey, type Snapshot } from './planner/snapshot.js';
+import type { JsonText } from './planner/values.js';
+import { inTransaction } from './transaction.js';
+import { carryOut, UnexpectedResultError, verify } from './write.js';
+
+/** Answers by group id or item id. An answer for an item wins over the one for its group. */
+export type Answers = Readonly<Record<string, Answer>>;
+
+export interface ApplyOptions {
+  /** Who is undoing the action. */
+  actor?: string;
+  answers?: Answers;
+  /** How long to wait for a row that someone else has locked. */
+  lockTimeoutMs?: number;
+  /** How long any one statement may take. */
+  statementTimeoutMs?: number;
+}
+
+export type ApplyResult =
+  | {
+      status: 'applied';
+      undoActionId: number;
+      runId: number;
+      plan: Plan;
+      written: WriteItem[];
+      /** Questions that were answered with `keep`, or not answered. */
+      kept: AskItem[];
+      /** Rows that were changed by app triggers while the undo ran, by table. */
+      sideEffects: { table: string; rows: number }[];
+      /** Copies of the wrong value that were saved too late for the undo to see. */
+      lateCopies: LateCopy[];
+    }
+  /** There was nothing to write. */
+  | { status: 'unchanged'; plan: Plan }
+  /** Something that matters changed after the preview. Nothing was written. */
+  | { status: 'stale'; plan: Plan }
+  | { status: 'already_undone'; plan: Plan }
+  /** The database refused the undo. Nothing was written. */
+  | { status: 'failed'; reason: string; plan: Plan };
+
+type Outcome =
+  | Exclude<ApplyResult, { status: 'applied' | 'failed' }>
+  | Omit<Extract<ApplyResult, { status: 'applied' }>, 'lateCopies'>;
+
+/**
+ * Carries out an undo that a person approved. It locks the rows, plans again, and only goes ahead
+ * if every decision is still the same as in the approved plan. Either all of it happens or none.
+ */
+export async function apply(
+  pool: Pool,
+  actionId: number,
+  approved: Pick<Plan, 'fingerprint'>,
+  options: ApplyOptions = {},
+): Promise<ApplyResult> {
+  let outcome: Outcome;
+  try {
+    outcome = await inTransaction(pool, (tx) => attempt(tx, actionId, approved, options));
+  } catch (error) {
+    if (!(error instanceof pg.DatabaseError) && !(error instanceof UnexpectedResultError)) {
+      throw error;
+    }
+    return explainFailure(pool, actionId, approved, options, error);
+  }
+  if (outcome.status === 'stale') {
+    await recordAttempt(pool, actionId, 'stale', outcome.plan, options);
+  }
+  if (outcome.status !== 'applied') {
+    return outcome;
+  }
+  const lateCopies = await inTransaction(
+    pool,
+    async (tx) => findLateCopies(await loadSnapshot(tx, actionId)),
+    'isolation level repeatable read read only',
+  );
+  return { ...outcome, lateCopies };
+}
+
+async function attempt(
+  tx: PoolClient,
+  actionId: number,
+  approved: Pick<Plan, 'fingerprint'>,
+  options: ApplyOptions,
+): Promise<Outcome> {
+  const { answers = {}, actor, lockTimeoutMs = 5_000, statementTimeoutMs = 60_000 } = options;
+  await tx.query(
+    `select set_config('lock_timeout', $1, true), set_config('statement_timeout', $2, true)`,
+    [String(lockTimeoutMs), String(statementTimeoutMs)],
+  );
+  const before = await loadSnapshot(tx, actionId);
+  const expected = planUndo(before);
+  if (before.undone.chain.length > 0) {
+    return { status: 'already_undone', plan: expected };
+  }
+  if (expected.fingerprint !== approved.fingerprint) {
+    return { status: 'stale', plan: expected };
+  }
+  const restored = chooseRestored(expected, answers);
+
+  // From here on nobody else can change these rows. Something may have changed just before the
+  // locks were granted, so everything is read and decided again.
+  await lockRows(tx, expected, before);
+  const snapshot = await loadSnapshot(tx, actionId);
+  const current = planUndo(snapshot);
+  if (snapshot.undone.chain.length > 0) {
+    return { status: 'already_undone', plan: current };
+  }
+  if (current.fingerprint !== approved.fingerprint) {
+    return { status: 'stale', plan: current };
+  }
+
+  const { writes, deferConstraints } = writesToApply(snapshot, restored);
+  if (writes.length === 0) {
+    return { status: 'unchanged', plan: current };
+  }
+  const { label } = current.action;
+  await tx.query(
+    `select set_config('unwind.label', $1, true), set_config('unwind.actor', $2, true),
+            set_config('unwind.source', 'unwind', true)`,
+    [`Undo of action ${actionId}${label === null ? '' : `: ${label}`}`, actor ?? ''],
+  );
+  if (deferConstraints) {
+    await tx.query('set constraints all deferred');
+  }
+  await carryOut(tx, writes, snapshot.tables);
+  // Runs every check and trigger that was waiting for the commit, so that they are verified too.
+  await tx.query('set constraints all immediate');
+  await verify(tx, writes, snapshot);
+
+  const { rows } = await tx.query<{ run_id: string; undo_action_id: string }>(
+    'select run_id, undo_action_id from unwind.finish_undo($1, $2, $3, $4)',
+    [actionId, JSON.stringify(current), JSON.stringify(answers), actor ?? null],
+  );
+  const undoActionId = Number(rows[0]?.undo_action_id);
+  return {
+    status: 'applied',
+    undoActionId,
+    runId: Number(rows[0]?.run_id),
+    plan: current,
+    written: writes,
+    kept: current.items.filter(
+      (item): item is AskItem => item.kind === 'ask' && !restored.has(item.id),
+    ),
+    sideEffects: await findSideEffects(tx, undoActionId, writes),
+  };
+}
+
+/** Checks the answers against the plan and returns the ids of the items to restore. */
+function chooseRestored(plan: Plan, answers: Answers): Set<string> {
+  const asks = plan.items.filter((item): item is AskItem => item.kind === 'ask');
+  const known = new Set([...plan.groups, ...asks].map(({ id }) => id));
+  for (const [id, answer] of Object.entries(answers)) {
+    if (!known.has(id)) {
+      throw new InvalidAnswersError(`This plan has no question ${id}`);
+    }
+    // Answers can come from a file, so the type alone doesn't prove anything.
+    if (!['keep', 'restore'].includes(answer)) {
+      throw new InvalidAnswersError(`The answer to ${id} must be keep or restore`);
+    }
+  }
+  const restored = new Set<string>();
+  for (const { id, groupId, write } of asks) {
+    if ((answers[id] ?? answers[groupId] ?? 'keep') === 'restore') {
+      if (!write) {
+        throw new InvalidAnswersError(`${id} can't be restored. The only possible answer is keep`);
+      }
+      restored.add(id);
+    }
+  }
+  return restored;
+}
+
+/**
+ * Locks every row the plan mentions, in one fixed order, so that two undos can't deadlock.
+ *
+ * Rows that others copy from, and rows that may be deleted, get the strongest lock. It waits for
+ * new rows that point at them and are still being saved, so the second plan sees those rows.
+ */
+async function lockRows(tx: PoolClient, plan: Plan, { rules, tables }: Snapshot): Promise<void> {
+  const byTable = new Map<string, Map<string, JsonText>>();
+  const strong = new Set(rules.flatMap(({ sourceTable }) => sourceTable ?? []));
+  for (const item of plan.items) {
+    const keys = byTable.get(item.table) ?? new Map<string, JsonText>();
+    byTable.set(item.table, keys.set(rowKey(item.table, item.pk), item.pk));
+    const write = item.kind === 'ask' ? item.write : item.kind === 'note' ? null : item;
+    const facts = tables[item.table];
+    if (
+      write?.kind === 'delete_row' ||
+      (write?.kind === 'restore_value' && facts?.pk.includes(write.column))
+    ) {
+      strong.add(item.table);
+    }
+  }
+  for (const table of [...byTable.keys()].sort()) {
+    const facts = tables[table];
+    if (!facts || facts.schemaVersion === null) {
+      continue;
+    }
+    const keys = byTable.get(table) ?? new Map<string, JsonText>();
+    const pks = [...keys].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, pk]) => pk);
+    await tx.query(
+      `select 1 from unnest($1::text[]) with ordinality wanted (pk, n)
+       cross join lateral jsonb_populate_record(null::${table}, wanted.pk::jsonb) "unwind key"
+       join ${table} "unwind row" on ${sameColumns(facts.pk, false)}
+       order by wanted.n
+       for ${strong.has(table) ? 'update' : 'no key update'} of "unwind row"`,
+      [pks],
+    );
+  }
+}
+
+async function findSideEffects(
+  tx: PoolClient,
+  undoActionId: number,
+  writes: readonly WriteItem[],
+): Promise<{ table: string; rows: number }[]> {
+  const { rows } = await tx.query<{ table: string; pk: JsonText }>(
+    `select distinct table_name as "table", pk::text as pk from unwind.change
+     where action_id = $1 order by 1, 2`,
+    [undoActionId],
+  );
+  const own = new Set(writes.map(({ table, pk }) => rowKey(table, pk)));
+  const counts = new Map<string, number>();
+  for (const { table, pk } of rows) {
+    if (!own.has(rowKey(table, pk))) {
+      counts.set(table, (counts.get(table) ?? 0) + 1);
+    }
+  }
+  return [...counts].map(([table, count]) => ({ table, rows: count }));
+}
+
+/** SQLSTATE codes that mean someone else changed or locked something at the same moment. */
+const LOCK_NOT_AVAILABLE = '55P03';
+const DEADLOCK = '40P01';
+const APPLIED_ONCE = 'undo_run_applied_once';
+
+/** Works out why the database refused. By now everything has been rolled back. */
+async function explainFailure(
+  pool: Pool,
+  actionId: number,
+  approved: Pick<Plan, 'fingerprint'>,
+  options: ApplyOptions,
+  error: pg.DatabaseError | UnexpectedResultError,
+): Promise<ApplyResult> {
+  const current = await plan(pool, actionId);
+  if (error instanceof pg.DatabaseError && error.constraint === APPLIED_ONCE) {
+    return { status: 'already_undone', plan: current };
+  }
+  // A row that didn't exist couldn't be locked. If someone created it meanwhile, the plan differs.
+  if (current.fingerprint !== approved.fingerprint) {
+    await recordAttempt(pool, actionId, 'stale', current, options);
+    return { status: 'stale', plan: current };
+  }
+  const code = error instanceof pg.DatabaseError ? error.code : undefined;
+  const reason =
+    code === LOCK_NOT_AVAILABLE || code === DEADLOCK
+      ? 'Someone else is changing the same rows. Nothing was changed, so you can try again.'
+      : error.message;
+  await recordAttempt(pool, actionId, 'failed', current, options);
+  return { status: 'failed', reason, plan: current };
+}
+
+async function recordAttempt(
+  pool: Pool,
+  actionId: number,
+  status: 'stale' | 'failed',
+  current: Plan,
+  { answers = {}, actor }: ApplyOptions,
+): Promise<void> {
+  await pool.query('select unwind.record_attempt($1, $2, $3, $4, $5)', [
+    actionId,
+    status,
+    JSON.stringify(current),
+    JSON.stringify(answers),
+    actor ?? null,
+  ]);
+}

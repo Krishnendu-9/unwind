@@ -38,7 +38,8 @@ export type AskReason =
   | 'recreated_later'
   | 'changed_after_insert'
   | 'still_referenced'
-  | 'schema_changed';
+  | 'schema_changed'
+  | 'needs_other_answer';
 
 export type NoteReason =
   | 'already_back'
@@ -59,7 +60,8 @@ export interface ActorRef {
   at: string;
 }
 
-export type WriteItem = { id: string } & Write;
+/** Writes in the same step don't depend on each other. Lower steps run first. */
+export type WriteItem = { id: string; step: number } & Write;
 
 export interface AskItem {
   kind: 'ask';
@@ -97,10 +99,12 @@ export interface QuestionGroup {
 
 export interface Warning {
   kind:
+    | 'already_undone'
     | 'app_triggers'
     | 'broken_rule'
     | 'counter_assumption'
     | 'external'
+    | 'late_copies'
     | 'no_rules'
     | 'uncovered_event'
     | 'unchecked_index'

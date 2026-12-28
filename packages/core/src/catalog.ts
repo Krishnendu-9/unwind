@@ -27,7 +27,8 @@ export async function loadTableFacts(
        'pk', coalesce(to_jsonb(unwind.primary_key(w.oid)), '[]'),
        'columns', (
          select coalesce(jsonb_agg(jsonb_build_object(
-           'name', a.attname, 'generated', a.attgenerated <> '') order by a.attnum), '[]')
+           'name', a.attname, 'generated', a.attgenerated <> '',
+           'fixed', a.attidentity = 'a') order by a.attnum), '[]')
          from pg_attribute a
          where a.attrelid = w.oid and a.attnum > 0 and not a.attisdropped
        ),
