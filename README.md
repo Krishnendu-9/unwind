@@ -2,7 +2,7 @@
 
 An undo tool for one past action in a PostgreSQL database.
 
-**Status: early development.** Unwind records changes to tracked tables, previews an undo, and carries it out. It can be used from code or from the command line. There is no web page yet.
+**Status: early development.** Unwind records changes to tracked tables, previews an undo, and carries it out. It can be used from code, from the command line or on a web page.
 
 ## Using it from the command line
 
@@ -33,6 +33,23 @@ In a script, save the preview, fill in the answers and pass them on:
 npx unwind plan 12 --save undo.json
 npx unwind apply 12 --answers undo.json --yes
 ```
+
+### On a web page
+
+People who don't use a terminal can undo a mistake in the browser. Choose an access token and start
+the page, here in PowerShell:
+
+```powershell
+$env:UNWIND_ADMIN_TOKEN = node -p "crypto.randomUUID()"
+$env:UNWIND_ADMIN_TOKEN   # shows it, to sign in with
+npx unwind serve
+```
+
+Then open http://127.0.0.1:4680. Only your own computer can reach it. Whoever has the token can undo
+anything, so read [the limits](docs/limits.md#the-web-page) before you use `--host` to let others in.
+The page uses an [HTTP API](packages/server/README.md) that your own programs can use too.
+
+To try it on a made-up shop with one mistake in it, see [demo](demo/README.md).
 
 ### Reporting what was refused
 
@@ -71,7 +88,7 @@ explains itself with `--help`.
 
 ## Development
 
-You need Node 20.19 or newer, and Docker.
+You need Node 20.19 or newer, Docker, and Chrome or Edge for the tests of the web page.
 
 ```
 npm install
