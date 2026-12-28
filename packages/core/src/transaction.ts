@@ -7,7 +7,7 @@ import type { Pool, PoolClient } from 'pg';
 export async function inTransaction<T>(
   pool: Pool,
   fn: (tx: PoolClient) => Promise<T>,
-  mode: '' | 'isolation level repeatable read read only' = '',
+  mode: '' | 'isolation level read committed' | 'isolation level repeatable read read only' = '',
 ): Promise<T> {
   const client = await pool.connect();
   let broken: Error | undefined;

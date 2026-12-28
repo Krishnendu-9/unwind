@@ -180,7 +180,7 @@ Each entry says what was chosen, what else was considered, and why.
 ### 34. Always lock rows in the same order
 
 **Chosen:** sort by table, then by key. **Alternative:** lock rows as they come up.
-**Why:** if two undos lock the same rows in different orders, each can wait for the other forever. The app doesn't follow our order, so a lock timeout ends any wait, and the person can try again.
+**Why:** if two undos lock the same rows in different orders, each can wait for the other forever. The app doesn't follow our order. Decision 50 covers that.
 
 ### 35. A lock can't stop every late copy
 
@@ -253,3 +253,35 @@ Each entry says what was chosen, what else was considered, and why.
 
 **Chosen:** the test server runs with `fsync` off. **Alternative:** PostgreSQL's default.
 **Why:** the container is deleted after the run, so it never has to survive a crash. A small write took about a third less time. The development database keeps the default.
+
+## Phase 6: several people at the same time
+
+### 49. For one row, the order of the log is the real order
+
+**Chosen:** "later" means a higher number in the log, not a later start or commit time. **Alternative:** compare timestamps.
+**Why:** PostgreSQL lets only one transaction at a time change a row, and the log number is taken while the row is locked. A transaction that started before the mistake can still change the row after it, so times would give the wrong answer. A test with eight writers checks that every change starts from what the one before it left.
+
+### 50. The undo gives way, never the app
+
+**Chosen:** all of an undo's waits together must fit into a short time, counted from its first lock. It is about as long as starting again takes, and never more than 0.8 of the server's `deadlock_timeout`. After that it takes only rows that are free. If one isn't, it lets go of everything and starts again, for up to 5 seconds. **Alternative:** one wait of up to 5 seconds, as in phase 3.
+**Why:** when two transactions wait for each other, PostgreSQL cancels one, and it can be the app's. A test showed a sale being cancelled because of an undo. Limiting each single wait wasn't enough, because an undo can wait several times. The random shop test found that. Waiting only briefly also cut the longest wait for the app from about 0.8 to 0.2 seconds in a test where both kept blocking each other.
+
+### 51. Don't try to predict every lock
+
+**Chosen:** lock the rows in the plan in a fixed order, and rely on decision 50 for the rest. **Alternative:** also work out the locks that PostgreSQL takes by itself, such as on the customer of a restored order.
+**Why:** app triggers can lock anything, so a complete list isn't possible. Stepping back and trying again covers every case with one rule.
+
+### 52. Take the strongest lock at the start for values that identify a row
+
+**Chosen:** use `FOR UPDATE` when the undo changes a column with a unique constraint, such as an email. **Alternative:** `FOR NO KEY UPDATE`, as for other columns.
+**Why:** PostgreSQL needs the stronger lock for such a change anyway. Asking for it halfway made the app and the undo wait for each other.
+
+### 53. Always undo at READ COMMITTED, whatever the database's default is
+
+**Chosen:** the undo names its isolation level. **Alternative:** use the default.
+**Why:** if the default is `repeatable read`, the second look after locking still shows the old data. In a test, the undo then missed an order that had just been saved.
+
+### 54. Test the busy shop at random, and check what must always hold
+
+**Chosen:** five people work while two mistakes are undone, with no fixed order. Afterwards every sale must count, no app action may have failed, and an undo may only have written over the mistake's own values. **Alternative:** only tests where each step is planned.
+**Why:** planned tests cover only the situations we thought of. This one can't be repeated exactly, so each problem it finds also gets a planned test.

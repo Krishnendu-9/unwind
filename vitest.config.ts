@@ -37,6 +37,16 @@ export default defineConfig({
         },
       },
       {
+        resolve,
+        test: {
+          name: 'concurrency',
+          include: ['test/concurrency/**/*.test.ts'],
+          globalSetup,
+          testTimeout: 60_000,
+          hookTimeout: 60_000,
+        },
+      },
+      {
         // Only runs through `npm run measure`. It prints the numbers for docs/results.md.
         resolve,
         test: {

@@ -16,10 +16,11 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "vitest run --project unit --project integration --project property",
+    "test": "vitest run --project unit --project integration --project property --project concurrency",
     "test:unit": "vitest run --project unit",
     "test:integration": "vitest run --project integration",
     "test:property": "vitest run --project property",
+    "test:concurrency": "vitest run --project concurrency",
     "measure": "vitest run --project measure",
     "db:up": "docker compose -f demo/docker-compose.yml up -d --wait",
     "db:down": "docker compose -f demo/docker-compose.yml down"
