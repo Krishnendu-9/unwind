@@ -12,7 +12,10 @@ export const STRATEGIES = ['unwind', 'row-conflict', 'naive'] as const;
 export type Strategy = (typeof STRATEGIES)[number];
 
 /** Undoes the mistake with Unwind, giving every question its default answer. */
-export async function undoWithUnwind(world: World, actionId: number): Promise<Undone> {
+export async function undoWithUnwind(
+  world: World,
+  actionId: number,
+): Promise<Undone & { warned: boolean }> {
   const preview = await plan(world.db.pool, actionId);
   const result = await apply(world.db.pool, actionId, preview, { actor: 'support' });
   if (result.status !== 'applied' && result.status !== 'unchanged') {
@@ -29,7 +32,8 @@ export async function undoWithUnwind(world: World, actionId: number): Promise<Un
         ]
       : [],
   );
-  return { state: await world.state(), questions };
+  const warned = preview.warnings.some(({ kind }) => kind === 'refused');
+  return { state: await world.state(), questions, warned };
 }
 
 interface Change {

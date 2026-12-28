@@ -1,4 +1,4 @@
-import { runAction } from '@unwind/core';
+import { recordRefusal, runAction } from '@unwind/core';
 import type { PoolClient } from 'pg';
 import type { TestDatabase } from '../support/database.js';
 import { createDemoShop } from '../support/demo.js';
@@ -6,7 +6,15 @@ import { EMAILS, type History, type Operation } from './history.js';
 import { cell, type State } from './judge.js';
 
 /** The shop said no: no such customer, not enough stock, or the email is taken. */
-class Refused extends Error {}
+class Refused extends Error {
+  /** The row that caused it. Undefined if the shop never knew such a customer. */
+  readonly because: { table: 'customers' | 'products'; id: number } | undefined;
+
+  constructor(because: Refused['because']) {
+    super('Refused');
+    this.because = because;
+  }
+}
 
 export interface Played {
   /** Whether each operation succeeded. Undefined for the mistake in the world without it. */
@@ -18,6 +26,8 @@ export interface Played {
 /** One database with the demo shop in it, used for one history after another. */
 export class World {
   readonly db: TestDatabase;
+  /** The latest number of each customer. The shop knows it from their login, even once deleted. */
+  #customers = new Map<string, number>();
 
   private constructor(db: TestDatabase) {
     this.db = db;
@@ -64,7 +74,8 @@ export class World {
     await this.db.pool.query(`
       delete from orders; delete from customers; delete from products;
       delete from unwind.undo_run; delete from unwind.targeted_column; delete from unwind.change;
-      delete from unwind.action`);
+      delete from unwind.action; delete from unwind.refused_attempt`);
+    this.#customers = new Map(EMAILS.slice(0, 2).map((email, i) => [email, i + 1]));
     await this.db.pool.query(
       `insert into products (id, name, category, price, stock, updated_at) overriding system value
        select n, 'Product ' || n, category, price, stock, '2026-01-01'
@@ -89,19 +100,30 @@ export class World {
   /** Runs one operation as one action. Returns the action's id, or null if the shop refused. */
   async #run(operation: Operation, index: number): Promise<number | null> {
     try {
-      return await runAction(
+      const actionId = await runAction(
         this.db.pool,
         { label: `${index}: ${operation.kind}`, actor: `person ${index}` },
         async (tx) => {
-          await perform(tx, operation, index);
+          await perform(tx, operation, index, this.#customers);
           const { rows } = await tx.query<{ id: string }>(
             'select id from unwind.action where txid = pg_current_xact_id()',
           );
           return Number(rows[0]?.id);
         },
       );
+      if (operation.kind === 'createCustomer') {
+        this.#customers.set(operation.email, 100 + index);
+      }
+      return actionId;
     } catch (error) {
       if (error instanceof Refused) {
+        if (error.because) {
+          await recordRefusal(this.db.pool, {
+            table: error.because.table,
+            pk: { id: error.because.id },
+            label: operation.kind,
+          });
+        }
         return null;
       }
       throw error;
@@ -117,14 +139,28 @@ function sameState(a: State, b: State): boolean {
  * New rows and times are numbered by the operation's place in the history. An identity column would
  * give the same customer a different id in each world.
  */
-async function perform(tx: PoolClient, operation: Operation, index: number): Promise<void> {
+async function perform(
+  tx: PoolClient,
+  operation: Operation,
+  index: number,
+  customers: ReadonlyMap<string, number>,
+): Promise<void> {
   const id = 100 + index;
   const now = new Date(Date.UTC(2026, 0, 2, 0, index)).toISOString();
   const run = async (sql: string, values: unknown[]): Promise<void> => {
     const { rowCount } = await tx.query(sql, values);
     if (rowCount === 0) {
-      throw new Refused();
+      throw new Refused(because());
     }
+  };
+  let orderSaved = false;
+  // An order is refused either because of its customer or, after it was saved, for lack of stock.
+  const because = (): Refused['because'] => {
+    if ('product' in operation && (operation.kind !== 'placeOrder' || orderSaved)) {
+      return { table: 'products', id: operation.product };
+    }
+    const customer = 'email' in operation ? customers.get(operation.email) : undefined;
+    return customer === undefined ? undefined : { table: 'customers', id: customer };
   };
   const takeStock = (product: number, quantity: number): Promise<void> =>
     run(`update products set stock = stock - $2, updated_at = $3 where id = $1 and stock >= $2`, [
@@ -172,6 +208,7 @@ async function perform(tx: PoolClient, operation: Operation, index: number): Pro
          where c.email = $2 and p.id = $3`,
         [id, operation.email, operation.product, operation.quantity],
       );
+      orderSaved = true;
       return takeStock(operation.product, operation.quantity);
     case 'discountOrders':
       return run(

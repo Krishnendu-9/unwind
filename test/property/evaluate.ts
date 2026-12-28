@@ -13,6 +13,8 @@ export type Verdict =
        */
       outcome: 'same' | 'diverged';
       judgements: Record<Strategy, Judgement>;
+      /** Whether Unwind's preview said that something was refused later. */
+      warned: boolean;
     };
 
 /** Two databases: one where the mistake happens and is undone, and one where it never happens. */
@@ -44,17 +46,18 @@ export class Laboratory {
     }
     const target = await this.#ideal.state();
     const judgements = {} as Record<Strategy, Judgement>;
-    // Unwind is the only one that really changes the data, so it goes last.
-    for (const strategy of [...STRATEGIES].reverse()) {
-      const { state, questions } =
-        strategy === 'unwind'
-          ? await undoWithUnwind(this.#real, real.mistakeId)
-          : await undoWithBaseline(this.#real, real.mistakeId, strategy);
-      judgements[strategy] = judge(state, target, questions);
+    for (const strategy of STRATEGIES) {
+      if (strategy !== 'unwind') {
+        const { state, questions } = await undoWithBaseline(this.#real, real.mistakeId, strategy);
+        judgements[strategy] = judge(state, target, questions);
+      }
     }
+    // Unwind is the only one that really changes the data, so it goes last.
+    const { state, questions, warned } = await undoWithUnwind(this.#real, real.mistakeId);
+    judgements.unwind = judge(state, target, questions);
     const same = real.succeeded.every(
       (succeeded, i) => i === history.mistake || succeeded === ideal.succeeded[i],
     );
-    return { outcome: same ? 'same' : 'diverged', judgements };
+    return { outcome: same ? 'same' : 'diverged', judgements, warned };
   }
 }
