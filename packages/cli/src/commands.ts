@@ -1,6 +1,7 @@
 import {
   addRule,
   approveRule,
+  describeError,
   doctor,
   forget,
   getAction,
@@ -19,7 +20,7 @@ import {
 } from '@unwind/core';
 import { parseColumn, parseCopy, parseDuration, parseId, parseKey, UsageError } from './args.js';
 import { confirm, EXIT, type Command, type Context, type Flags } from './command.js';
-import { describeError } from './errors.js';
+import { serveCommand } from './serve.js';
 import { applyCommand, planCommand } from './undo.js';
 
 const init: Command = {
@@ -308,6 +309,7 @@ export const COMMANDS: ReadonlyMap<string, Command> = new Map([
   ['show', show],
   ['plan', planCommand],
   ['apply', applyCommand],
+  ['serve', serveCommand],
   ['rules', rules],
   ['doctor', doctorCommand],
   ['prune', pruneCommand],

@@ -1,5 +1,5 @@
-import { printable } from '@unwind/core';
 import pg from 'pg';
+import { printable } from './planner/words.js';
 
 /** SQLSTATE codes for a schema, table or function that isn't there. */
 const MISSING = ['3F000', '42P01', '42883'];

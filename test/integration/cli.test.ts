@@ -43,6 +43,7 @@ async function unwind(args: string[], replies?: string[], url = shop.url): Promi
     user: 'tester',
     out: (text) => (outcome.out += text),
     err: (text) => (outcome.err += text),
+    untilStopped: () => Promise.resolve(),
     ...(replies && {
       ask: (question: string) => {
         outcome.asked.push(question);

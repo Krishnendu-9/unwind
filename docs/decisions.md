@@ -396,3 +396,50 @@ Each entry says what was chosen, what else was considered, and why.
 
 **Chosen:** `recordRefusal` takes the connection pool and not the running transaction. **Alternative:** accept either.
 **Why:** a refused transaction is rolled back, and a report inside it would disappear without an error.
+
+## Phase 10: the web page
+
+### 76. The page sends back what was approved
+
+**Chosen:** a preview saves nothing. To undo, the page sends the preview's fingerprint, the rows it asked about and the answers to `POST /api/actions/:id/apply`. **Alternative:** save every preview under a number of its own, and apply that number.
+**Why:** a preview should change nothing, not even the log. Restarting the server loses nothing, nothing has to be cleaned up, and it is the same check that the command line uses.
+
+### 77. Part of the same program
+
+**Chosen:** `unwind serve` starts the server, which also hands out the built page. The API is under `/api`. **Alternative:** a second program, with a web server of its own for the page.
+**Why:** there is one thing to install and start, and the database connection and error messages are shared. Because the page and the API have the same address, no other website needs to be let in.
+
+### 78. One access token, which the page sends itself
+
+**Chosen:** a token of at least 16 characters from `UNWIND_ADMIN_TOKEN`. The page sends it in a header and remembers it until the tab is closed. **Alternative:** a cookie.
+**Why:** browsers add cookies to requests that other websites start, so another page could trigger an undo. They never add this header by themselves. The server also listens on this computer only, unless told otherwise.
+
+### 79. A name is written down, not proven
+
+**Chosen:** the page asks for a name and logs it with each undo. **Alternative:** user accounts.
+**Why:** with one shared token, nobody can prove who they are. The name helps colleagues who trust each other. Accounts are a project of their own.
+
+### 80. One place for the wording
+
+**Chosen:** core turns a plan into sentences and rows, and both the command line and the page show those. **Alternative:** let the page write its own sentences from the plan.
+**Why:** two versions would slowly start to say different things about the same undo. The tests of the command line's text didn't have to change.
+
+### 81. Guess what people call a row
+
+**Chosen:** show the value of a column such as `name`, `title` or `email` next to the key. **Alternative:** only the key, or a setting for each table.
+**Why:** nobody can decide about "id 2", but they can about "Blue shoe". A wrong guess only looks odd, because names are never used to decide anything.
+
+### 82. The page chooses no answer in advance
+
+**Chosen:** the undo button waits until every question has an answer. **Alternative:** start with "keep" selected, which is the default elsewhere (decision 24).
+**Why:** a selected answer is easy to click past, and then nobody has decided. A program that calls the API still gets "keep" for what it leaves out, and the result lists it.
+
+### 83. Say so when the outcome isn't known
+
+**Chosen:** if the answer to an undo gets lost, the page says that it doesn't know what happened, and where to look. **Alternative:** show an error like any other.
+**Why:** the undo may have been saved just before the connection broke, so "failed" could be false. Trying again is safe, because an action can't be undone twice.
+
+### 84. Test the page in a real browser
+
+**Chosen:** tests start `unwind serve` on a real database and click through the page in the Chrome or Edge that is already installed. **Alternative:** test the components in a simulated browser.
+**Why:** it follows the rule for the database, no fakes. A simulated browser doesn't check the security headers or how the dialog behaves.

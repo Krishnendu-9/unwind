@@ -1,7 +1,8 @@
 import type { Pool, PoolClient } from 'pg';
 import { ActionNotFoundError, loadChanges, loadErasures, loadRefusals } from './loader.js';
 import { foldChanges, netChangedColumns } from './planner/fold.js';
-import { formatTime, groupBy, showKey, toText, type RenderOptions } from './planner/render.js';
+import { groupBy, showKey } from './planner/describe.js';
+import { formatTime, toText, type RenderOptions } from './planner/render.js';
 import type { ActionInfo, Refusal } from './planner/snapshot.js';
 import type { Cells, JsonText } from './planner/values.js';
 import { count, plain, showValue } from './planner/words.js';
@@ -20,6 +21,8 @@ export interface ActionFilter {
   /** Only actions younger than this PostgreSQL interval, such as `3 hours`. */
   since?: string;
   actor?: string;
+  /** Only actions with a lower id than this. */
+  before?: number;
   /** 20 unless given. */
   limit?: number;
 }
@@ -27,7 +30,7 @@ export interface ActionFilter {
 /** Lists what was done to tracked tables, newest first. */
 export async function listActions(
   pool: Pool,
-  { since, actor, limit = 20 }: ActionFilter = {},
+  { since, actor, before, limit = 20 }: ActionFilter = {},
 ): Promise<ActionSummary[]> {
   return inTransaction(
     pool,
@@ -35,8 +38,9 @@ export async function listActions(
       loadSummaries(
         tx,
         `($1::interval is null or created_at >= now() - $1::interval)
-         and ($2::text is null or actor = $2) order by id desc limit $3`,
-        [since ?? null, actor ?? null, limit],
+         and ($2::text is null or actor = $2)
+         and ($3::bigint is null or id < $3) order by id desc limit $4`,
+        [since ?? null, actor ?? null, before ?? null, limit],
       ),
     'isolation level repeatable read read only',
   );
@@ -136,34 +140,38 @@ export function renderActions(
   }
   return actions
     .map((action) => {
-      const changes = action.changes.map(
-        ({ table, op, rows }) => `${count(rows, table)} ${OPERATIONS[op]}`,
-      );
+      const { changes, undone } = describeAction(action);
       return toText([
         `${action.id}  ${formatTime(action.at, timeZone)}  ${action.actor ?? 'unknown'}  ${action.label ?? '(no description)'}`,
-        `    ${[changes.join(', ') || 'no changes left in the log', ...undone(action)].join('. ')}`,
+        `    ${[changes, ...(undone === null ? [] : [undone])].join('. ')}`,
       ]);
     })
     .join('');
 }
 
-function undone({ undoneBy }: ActionSummary): string[] {
+/** Says what an action changed, and whether it was undone. */
+export function describeAction({ changes, undoneBy }: ActionSummary): {
+  changes: string;
+  undone: string | null;
+} {
+  const parts = changes.map(({ table, op, rows }) => `${count(rows, table)} ${OPERATIONS[op]}`);
   const [first, ...others] = undoneBy;
-  if (first === undefined) {
-    return [];
-  }
   const later = others.map(
     (id, n) => `, then ${n % 2 === 0 ? 'brought back' : 'undone again'} by action ${id}`,
   );
-  return [`Undone by action ${first}${later.join('')}.`];
+  return {
+    changes: parts.join(', ') || 'no changes left in the log',
+    undone: first === undefined ? null : `Undone by action ${first}${later.join('')}.`,
+  };
 }
 
 /** Writes what one action changed as text. */
 export function renderAction(action: ActionDetail, options: RenderOptions = {}): string {
+  const { undone } = describeAction(action);
   const lines = [
     `Action ${action.id}: ${action.label ?? 'no description'}`,
     `Made by ${action.actor ?? 'someone unknown'}, ${formatTime(action.at, options.timeZone)}.`,
-    ...undone(action),
+    ...(undone === null ? [] : [undone]),
   ];
   const kindOf = ({ op, changed }: ChangedRow): string =>
     op === 'U' && changed.length === 0 ? 'saved without a change' : OPERATIONS[op];

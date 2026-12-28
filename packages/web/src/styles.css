@@ -1,0 +1,252 @@
+:root {
+  color-scheme: light dark;
+  --text: light-dark(#1c2430, #e6e9ee);
+  --soft: light-dark(#566173, #a3adbb);
+  --back: light-dark(#f6f7f9, #14181e);
+  --card: light-dark(#fff, #1d232b);
+  --line: light-dark(#d5dae1, #38414d);
+  --main: light-dark(#1f5fbf, #7db0ff);
+  --on-main: light-dark(#fff, #0d1726);
+  --alert: light-dark(#fff3e0, #3a2a12);
+  --alert-line: light-dark(#c77700, #e0a040);
+  font:
+    1rem/1.5 system-ui,
+    sans-serif;
+  color: var(--text);
+  background: var(--back);
+}
+
+body {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+header,
+main {
+  max-width: 48rem;
+  margin: 0 auto;
+  padding: 1rem;
+}
+
+header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+}
+
+header > a {
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.narrow {
+  max-width: 24rem;
+  padding-top: 10vh;
+}
+
+h1 {
+  font-size: 1.6rem;
+  line-height: 1.25;
+}
+
+h1:focus {
+  outline: none;
+}
+
+h2 {
+  font-size: 1.15rem;
+  margin: 0 0 0.5rem;
+}
+
+a {
+  color: var(--main);
+}
+
+small,
+.actions p {
+  color: var(--soft);
+}
+
+section,
+fieldset,
+.actions li {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 0.6rem;
+  padding: 1rem;
+  margin: 1rem 0;
+}
+
+fieldset fieldset {
+  margin: 0;
+}
+
+legend {
+  font-weight: 600;
+  float: left;
+  width: 100%;
+  padding: 0;
+}
+
+legend + * {
+  clear: both;
+}
+
+form label {
+  display: grid;
+  gap: 0.25rem;
+  margin: 1rem 0;
+}
+
+input:not([type='radio']) {
+  font: inherit;
+  padding: 0.5rem;
+  color: inherit;
+  background: var(--card);
+  border: 1px solid var(--soft);
+  border-radius: 0.4rem;
+}
+
+.inline {
+  display: flex;
+  align-items: end;
+  gap: 0.5rem;
+}
+
+.inline label {
+  margin: 0;
+}
+
+button,
+.button {
+  font: inherit;
+  font-weight: 600;
+  padding: 0.5rem 1rem;
+  color: var(--on-main);
+  background: var(--main);
+  border: 1px solid var(--main);
+  border-radius: 0.4rem;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.quiet {
+  color: var(--main);
+  background: transparent;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+:focus-visible {
+  outline: 3px solid var(--main);
+  outline-offset: 2px;
+}
+
+.actions {
+  list-style: none;
+  padding: 0;
+}
+
+.actions li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+}
+
+.actions p {
+  margin: 0.25rem 0 0;
+}
+
+.actions .undone strong {
+  text-decoration: line-through;
+}
+
+.lines {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+
+.lines li {
+  margin: 0.4rem 0;
+}
+
+.lines li p {
+  margin: 0;
+  color: var(--soft);
+}
+
+.choice {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+  padding: 0.5rem;
+  border-radius: 0.4rem;
+  cursor: pointer;
+}
+
+.choice:has(:checked) {
+  background: color-mix(in srgb, var(--main) 15%, transparent);
+}
+
+summary {
+  cursor: pointer;
+  color: var(--soft);
+}
+
+details {
+  overflow-x: auto;
+}
+
+table {
+  /* Splits long words, but only if they would not fit on a line of their own. */
+  overflow-wrap: break-word;
+  border-collapse: collapse;
+  width: 100%;
+  margin: 0.5rem 0;
+}
+
+th,
+td {
+  text-align: left;
+  vertical-align: top;
+  padding: 0.35rem 0.75rem 0.35rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+tbody th {
+  font-weight: 400;
+}
+
+.problem {
+  background: var(--alert);
+  border-left: 4px solid var(--alert-line);
+  padding: 0.75rem 1rem;
+  margin: 1rem 0;
+}
+
+.decide {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+  margin: 1.5rem 0;
+}
+
+dialog {
+  color: inherit;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 0.6rem;
+  max-width: 34rem;
+  padding: 1.5rem;
+}
+
+dialog::backdrop {
+  background: rgb(0 0 0 / 50%);
+}

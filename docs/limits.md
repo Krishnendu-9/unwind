@@ -43,6 +43,16 @@ What Unwind cannot see or does not support. This list grows as each part is buil
 
 - Every change to a tracked table takes longer, and the log grows with it. Statements that change many rows are affected most. [Results](results.md#what-does-it-cost) has measurements. Track the tables that matter, not all of them.
 
+## The web page
+
+- There is one access token, and whoever has it can undo anything. The name typed next to it is logged, but not checked.
+- It has no HTTPS of its own. If other computers should reach it, put a server with HTTPS in front of it.
+- One answer counts for all rows of a question. To answer for single rows, use `unwind plan --save`.
+- It shows at most 200 rows for each line and says how many there are. `unwind plan --expand` shows all.
+- Names of rows are taken from common columns such as `name` or `email`. A row without one shows its key.
+- Some warnings use the database's own names for tables and columns, and may need a developer to explain them.
+- It can't track tables or manage rules. The command line does both, and the API manages rules.
+
 ## Removing data from the log
 
 - An action that was deleted with `prune` can't be undone. Nor can anything that `forget` erased.

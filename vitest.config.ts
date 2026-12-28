@@ -5,6 +5,7 @@ import { defineConfig } from 'vitest/config';
 const resolve = {
   alias: {
     '@unwind/core': fileURLToPath(new URL('./packages/core/src/index.ts', import.meta.url)),
+    '@unwind/server': fileURLToPath(new URL('./packages/server/src/index.ts', import.meta.url)),
   },
 };
 const globalSetup = ['test/support/global-setup.ts'];
@@ -26,6 +27,16 @@ export default defineConfig({
           include: ['test/integration/**/*.test.ts'],
           globalSetup,
           testTimeout: 30_000,
+          hookTimeout: 60_000,
+        },
+      },
+      {
+        resolve,
+        test: {
+          name: 'web',
+          include: ['test/web/**/*.test.ts'],
+          globalSetup: [...globalSetup, 'test/support/build-page.ts'],
+          testTimeout: 60_000,
           hookTimeout: 60_000,
         },
       },

@@ -12,6 +12,8 @@ export interface Io {
   err: (text: string) => void;
   /** Asks a question and waits for the answer. Left out if nobody is at a terminal. */
   ask?: (question: string) => Promise<string>;
+  /** Waits until someone stops the program. */
+  untilStopped: () => Promise<void>;
 }
 
 export interface Context extends Io {
