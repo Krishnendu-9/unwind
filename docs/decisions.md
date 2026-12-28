@@ -443,3 +443,35 @@ Each entry says what was chosen, what else was considered, and why.
 
 **Chosen:** tests start `unwind serve` on a real database and click through the page in the Chrome or Edge that is already installed. **Alternative:** test the components in a simulated browser.
 **Why:** it follows the rule for the database, no fakes. A simulated browser doesn't check the security headers or how the dialog behaves.
+
+## Phase 12: the demo
+
+### 85. The visitor makes the mistake
+
+**Chosen:** a small shop page where you press the buttons yourself, with a button that plays the whole story for those in a hurry. **Alternative:** start with a shop in which the mistake has already happened.
+**Why:** an undo is more convincing if you made the mess yourself. It also lets people try their own mistakes, not only ours.
+
+### 86. The demo uses limited database users
+
+**Chosen:** an administrator sets everything up and leaves. After that, the shop and Unwind each connect with a user of their own that has only the rights it needs. **Alternative:** one administrator for everything, which is less work.
+**Why:** people copy demos. This one shows the setup we recommend, and a test proves that it is enough for an undo.
+
+### 87. Every start gives a new shop
+
+**Chosen:** the demo's database lives in memory. **Alternative:** keep the data between starts.
+**Why:** a demo should work the same every time. Nothing is left on the visitor's computer except the downloaded images.
+
+### 88. A fixed access token, on this computer only
+
+**Chosen:** the demo's token is written in `compose.yaml`, and its ports can only be reached from the same computer. **Alternative:** create a random token at each start.
+**Why:** a random one would have to be found in the program's output first. This one protects nothing but made-up data. Outside the demo there is no default token (decision 78).
+
+### 89. The shop's page works without JavaScript
+
+**Chosen:** plain HTML forms, written by the server. **Alternative:** a second React app.
+**Why:** the shop is there to show how little an app has to do for Unwind: label its transactions. Less code around that makes it easier to find.
+
+### 90. List what may go into the Docker image
+
+**Chosen:** `.dockerignore` leaves out everything except the few folders the demo needs. **Alternative:** name what to leave out.
+**Why:** a new private file would otherwise end up in the image until somebody remembers to add it to the list.

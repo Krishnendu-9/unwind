@@ -7,6 +7,7 @@ import { act as runSql, placeOrder } from '../support/actions.js';
 import { openBrowser } from '../support/browser.js';
 import type { TestDatabase } from '../support/database.js';
 import { createDemoShop } from '../support/demo.js';
+import { serveUnwind } from '../support/serve.js';
 
 const token: string = randomUUID();
 let browser: Browser;
@@ -17,30 +18,6 @@ let address: string;
 let stop: () => Promise<void>;
 /** What the browser complained about, such as a blocked file or a crash of the page. */
 let complaints: string[];
-
-/** Runs `unwind serve` as a person would, on any free port. */
-async function serve(): Promise<void> {
-  let out = '';
-  let err = '';
-  let finish: () => void = () => undefined;
-  const stopped = new Promise<void>((resolve) => {
-    finish = resolve;
-  });
-  const running = run(['serve', '--port', '0'], {
-    env: { DATABASE_URL: shop.url, UNWIND_ADMIN_TOKEN: token },
-    user: 'tester',
-    out: (text) => (out += text),
-    err: (text) => (err += text),
-    untilStopped: () => stopped,
-  });
-  await Promise.race([running, expect.poll(() => out, { timeout: 10_000 }).toContain('http://')]);
-  address = /http:\S+/.exec(out)?.[0] ?? '';
-  expect(address, err).not.toBe('');
-  stop = async () => {
-    finish();
-    expect(await running).toBe(0);
-  };
-}
 
 async function signIn(secret = token): Promise<void> {
   await page.getByLabel('Your name').fill('Asha');
@@ -63,7 +40,7 @@ beforeEach(async () => {
     insert into products (name, category, price, stock) values
       ('Red shoe', 'shoes', 10, 100), ('Blue shoe', 'shoes', 20, 100), ('Hat', 'hats', 5, 100);
     insert into customers (email) values ('asha@example.test'), ('ben@example.test')`);
-  await serve();
+  ({ address, stop } = await serveUnwind(shop.url, token));
   page = await browser.newPage();
   page.setDefaultTimeout(10_000);
   complaints = [];

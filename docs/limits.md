@@ -2,6 +2,12 @@
 
 What Unwind cannot see or does not support. This list grows as each part is built.
 
+## What an undo can't do
+
+- Undo several actions at once. Undo them one at a time, the newest first.
+- Reverse anything outside the database, such as an email, a payment or a parcel. An `external` rule makes the preview say so.
+- Work on databases other than PostgreSQL 16 or newer. Only 16 is tested.
+
 ## Tables that can't be tracked
 
 - Tables without a primary key.
@@ -37,6 +43,7 @@ What Unwind cannot see or does not support. This list grows as each part is buil
 - Copies whose own primary key was changed afterwards.
 - What the right value is when a later change brought the old value back. The preview asks a person to check, but has nothing to suggest.
 - Values worked out by a formula, such as a total, unless a rule covers them.
+- Which columns someone really meant to change, if the app writes every column each time it saves a row. Many ORMs can do that. Unwind then asks more often than it has to.
 - Whether an expression index, a partial unique index, an exclusion constraint or a check constraint would refuse an old value. The first three are named in the preview. If any constraint is broken, the undo stops without changing anything.
 
 ## Cost

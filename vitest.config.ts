@@ -5,6 +5,7 @@ import { defineConfig } from 'vitest/config';
 const resolve = {
   alias: {
     '@unwind/core': fileURLToPath(new URL('./packages/core/src/index.ts', import.meta.url)),
+    '@unwind/demo': fileURLToPath(new URL('./demo/src/index.ts', import.meta.url)),
     '@unwind/server': fileURLToPath(new URL('./packages/server/src/index.ts', import.meta.url)),
   },
 };

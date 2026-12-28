@@ -1,0 +1,79 @@
+# A made-up shop to try Unwind on: docker compose up --build --wait
+# The shop is at http://localhost:4681 and Unwind at http://localhost:4680. Only this computer can
+# reach them. The passwords are for this demo only.
+name: unwind-demo
+
+x-app: &app
+  build: .
+  image: unwind-demo
+  init: true
+
+x-check: &check
+  interval: 2s
+  timeout: 3s
+  retries: 30
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: shop
+      POSTGRES_PASSWORD: demo_only
+    # Kept in memory, so that every start gives a new shop and nothing is left behind.
+    tmpfs: /var/lib/postgresql/data
+    healthcheck:
+      <<: *check
+      # -h forces TCP, so the temporary server used during first start doesn't count as ready.
+      test: ['CMD', 'pg_isready', '-h', '127.0.0.1', '-U', 'postgres', '-d', 'shop']
+
+  # Creates the shop and installs Unwind as an administrator, and then stops.
+  setup:
+    <<: *app
+    command: node demo/dist/main.js setup
+    environment:
+      DATABASE_URL: postgres://postgres:demo_only@postgres/shop
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  shop:
+    <<: *app
+    command: node demo/dist/main.js shop
+    environment:
+      DATABASE_URL: postgres://shop_app:shop_app@postgres/shop
+      HOST: 0.0.0.0
+      UNWIND_URL: http://localhost:4680
+      UNWIND_ADMIN_TOKEN: demo-token-for-the-shop
+    ports:
+      - '127.0.0.1:4681:4681'
+    depends_on: &after-setup
+      setup:
+        condition: service_completed_successfully
+    healthcheck:
+      <<: *check
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:4681').then((r) => process.exit(r.ok ? 0 : 1))",
+        ]
+
+  unwind:
+    <<: *app
+    command: node packages/cli/bin/unwind.js serve --host 0.0.0.0
+    environment:
+      DATABASE_URL: postgres://unwind_web:unwind_web@postgres/shop
+      UNWIND_ADMIN_TOKEN: demo-token-for-the-shop
+    ports:
+      - '127.0.0.1:4680:4680'
+    depends_on: *after-setup
+    healthcheck:
+      <<: *check
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:4680').then((r) => process.exit(r.ok ? 0 : 1))",
+        ]
