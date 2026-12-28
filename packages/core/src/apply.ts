@@ -1,5 +1,7 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import pg, { type Pool, type PoolClient } from 'pg';
 import { loadSnapshot, sameColumns } from './loader.js';
+import { asLockedOut, LockedOutError, Patience } from './patience.js';
 import { plan } from './plan-action.js';
 import { InvalidAnswersError } from './planner/conflicts.js';
 import type { Answer, AskItem, Plan, WriteItem } from './planner/plan-types.js';
@@ -9,6 +11,9 @@ import type { JsonText } from './planner/values.js';
 import { inTransaction } from './transaction.js';
 import { carryOut, UnexpectedResultError, verify } from './write.js';
 
+/** Rows locked by one statement. Small, so that a large undo gets a fresh time limit now and then. */
+const LOCK_BATCH = 500;
+
 /** Answers by group id or item id. An answer for an item wins over the one for its group. */
 export type Answers = Readonly<Record<string, Answer>>;
 
@@ -16,7 +21,7 @@ export interface ApplyOptions {
   /** Who is undoing the action. */
   actor?: string;
   answers?: Answers;
-  /** How long to wait for a row that someone else has locked. */
+  /** How long to keep trying while someone else has locked a row. */
   lockTimeoutMs?: number;
   /** How long any one statement may take. */
   statementTimeoutMs?: number;
@@ -51,6 +56,8 @@ type Outcome =
 /**
  * Carries out an undo that a person approved. It locks the rows, plans again, and only goes ahead
  * if every decision is still the same as in the approved plan. Either all of it happens or none.
+ *
+ * If a row stays locked, the undo lets go of everything and starts again, until its time is up.
  */
 export async function apply(
   pool: Pool,
@@ -58,14 +65,33 @@ export async function apply(
   approved: Pick<Plan, 'fingerprint'>,
   options: ApplyOptions = {},
 ): Promise<ApplyResult> {
-  let outcome: Outcome;
-  try {
-    outcome = await inTransaction(pool, (tx) => attempt(tx, actionId, approved, options));
-  } catch (error) {
-    if (!(error instanceof pg.DatabaseError) && !(error instanceof UnexpectedResultError)) {
-      throw error;
+  const deadline = performance.now() + (options.lockTimeoutMs ?? 5_000);
+  let outcome: Outcome | undefined;
+  while (!outcome) {
+    try {
+      outcome = await inTransaction(
+        pool,
+        (tx) => attempt(tx, actionId, approved, options, deadline),
+        // Named here because the database's default may be different. In a stricter level, the
+        // second look after locking would still see the data from before.
+        'isolation level read committed',
+      );
+    } catch (thrown) {
+      const error = asLockedOut(thrown);
+      if (error instanceof LockedOutError && performance.now() < deadline) {
+        // Whoever was waiting for the undo goes first.
+        await sleep(20 + Math.random() * 30);
+        continue;
+      }
+      if (
+        !(error instanceof LockedOutError) &&
+        !(error instanceof pg.DatabaseError) &&
+        !(error instanceof UnexpectedResultError)
+      ) {
+        throw error;
+      }
+      return explainFailure(pool, actionId, approved, options, error);
     }
-    return explainFailure(pool, actionId, approved, options, error);
   }
   if (outcome.status === 'stale') {
     await recordAttempt(pool, actionId, 'stale', outcome.plan, options);
@@ -86,12 +112,11 @@ async function attempt(
   actionId: number,
   approved: Pick<Plan, 'fingerprint'>,
   options: ApplyOptions,
+  deadline: number,
 ): Promise<Outcome> {
-  const { answers = {}, actor, lockTimeoutMs = 5_000, statementTimeoutMs = 60_000 } = options;
-  await tx.query(
-    `select set_config('lock_timeout', $1, true), set_config('statement_timeout', $2, true)`,
-    [String(lockTimeoutMs), String(statementTimeoutMs)],
-  );
+  const { answers = {}, actor, statementTimeoutMs = 60_000 } = options;
+  const began = performance.now();
+  await tx.query(`select set_config('statement_timeout', $1, true)`, [String(statementTimeoutMs)]);
   const before = await loadSnapshot(tx, actionId);
   const expected = planUndo(before);
   if (before.undone.chain.length > 0) {
@@ -104,7 +129,9 @@ async function attempt(
 
   // From here on nobody else can change these rows. Something may have changed just before the
   // locks were granted, so everything is read and decided again.
-  await lockRows(tx, expected, before);
+  const patience = await Patience.start(tx, { began, deadline, statementTimeoutMs });
+  await lockRows(patience, expected, before);
+  await patience.startWriting();
   const snapshot = await loadSnapshot(tx, actionId);
   const current = planUndo(snapshot);
   if (snapshot.undone.chain.length > 0) {
@@ -180,8 +207,14 @@ function chooseRestored(plan: Plan, answers: Answers): Set<string> {
  *
  * Rows that others copy from, and rows that may be deleted, get the strongest lock. It waits for
  * new rows that point at them and are still being saved, so the second plan sees those rows.
+ * PostgreSQL takes the same lock when a unique value changes. Taking it at the start means that the
+ * undo never has to wait for a stronger lock on a row that it already holds.
  */
-async function lockRows(tx: PoolClient, plan: Plan, { rules, tables }: Snapshot): Promise<void> {
+async function lockRows(
+  patience: Patience,
+  plan: Plan,
+  { rules, tables }: Snapshot,
+): Promise<void> {
   const byTable = new Map<string, Map<string, JsonText>>();
   const strong = new Set(rules.flatMap(({ sourceTable }) => sourceTable ?? []));
   for (const item of plan.items) {
@@ -191,7 +224,11 @@ async function lockRows(tx: PoolClient, plan: Plan, { rules, tables }: Snapshot)
     const facts = tables[item.table];
     if (
       write?.kind === 'delete_row' ||
-      (write?.kind === 'restore_value' && facts?.pk.includes(write.column))
+      (write?.kind === 'restore_value' &&
+        facts &&
+        [facts.pk, ...facts.uniques.map(({ columns }) => columns)].some((columns) =>
+          columns.includes(write.column),
+        ))
     ) {
       strong.add(item.table);
     }
@@ -203,14 +240,16 @@ async function lockRows(tx: PoolClient, plan: Plan, { rules, tables }: Snapshot)
     }
     const keys = byTable.get(table) ?? new Map<string, JsonText>();
     const pks = [...keys].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, pk]) => pk);
-    await tx.query(
-      `select 1 from unnest($1::text[]) with ordinality wanted (pk, n)
-       cross join lateral jsonb_populate_record(null::${table}, wanted.pk::jsonb) "unwind key"
-       join ${table} "unwind row" on ${sameColumns(facts.pk, false)}
-       order by wanted.n
-       for ${strong.has(table) ? 'update' : 'no key update'} of "unwind row"`,
-      [pks],
-    );
+    for (let start = 0; start < pks.length; start += LOCK_BATCH) {
+      await patience.lock(
+        `select 1 from unnest($1::text[]) with ordinality wanted (pk, n)
+         cross join lateral jsonb_populate_record(null::${table}, wanted.pk::jsonb) "unwind key"
+         join ${table} "unwind row" on ${sameColumns(facts.pk, false)}
+         order by wanted.n
+         for ${strong.has(table) ? 'update' : 'no key update'} of "unwind row"`,
+        [pks.slice(start, start + LOCK_BATCH)],
+      );
+    }
   }
 }
 
@@ -234,21 +273,16 @@ async function findSideEffects(
   return [...counts].map(([table, count]) => ({ table, rows: count }));
 }
 
-/** SQLSTATE codes that mean someone else changed or locked something at the same moment. */
-const LOCK_NOT_AVAILABLE = '55P03';
-const DEADLOCK = '40P01';
-const APPLIED_ONCE = 'undo_run_applied_once';
-
 /** Works out why the database refused. By now everything has been rolled back. */
 async function explainFailure(
   pool: Pool,
   actionId: number,
   approved: Pick<Plan, 'fingerprint'>,
   options: ApplyOptions,
-  error: pg.DatabaseError | UnexpectedResultError,
+  error: Error,
 ): Promise<ApplyResult> {
   const current = await plan(pool, actionId);
-  if (error instanceof pg.DatabaseError && error.constraint === APPLIED_ONCE) {
+  if (current.warnings.some(({ kind }) => kind === 'already_undone')) {
     return { status: 'already_undone', plan: current };
   }
   // A row that didn't exist couldn't be locked. If someone created it meanwhile, the plan differs.
@@ -256,13 +290,8 @@ async function explainFailure(
     await recordAttempt(pool, actionId, 'stale', current, options);
     return { status: 'stale', plan: current };
   }
-  const code = error instanceof pg.DatabaseError ? error.code : undefined;
-  const reason =
-    code === LOCK_NOT_AVAILABLE || code === DEADLOCK
-      ? 'Someone else is changing the same rows. Nothing was changed, so you can try again.'
-      : error.message;
   await recordAttempt(pool, actionId, 'failed', current, options);
-  return { status: 'failed', reason, plan: current };
+  return { status: 'failed', reason: error.message, plan: current };
 }
 
 async function recordAttempt(
