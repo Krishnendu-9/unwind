@@ -141,7 +141,7 @@ Each entry says what was chosen, what else was considered, and why.
 
 ### 27. Reverse counters by the difference, and state the assumption
 
-**Chosen:** subtract what the mistake added, whatever happened since. If the counter changed later, the preview says it assumes those changes added or subtracted. **Alternative:** ask every time a counter changed later.
+**Chosen:** subtract what the mistake added, whatever happened since. The preview tells the reader when later changes exist and are taken to be additions or subtractions. **Alternative:** ask every time a counter changed later.
 **Why:** the log can't tell "sold 10" from "counted the shelf and typed 90". Asking every time would make counters useless on a busy shop.
 
 ### 28. A sale during the preview doesn't make it out of date
@@ -167,7 +167,7 @@ Each entry says what was chosen, what else was considered, and why.
 
 ## Phase 3: carrying out an undo
 
-### 32. Lock, read again, and decide again
+### 32. Lock, read again, and decide again (one exception in decision 55)
 
 **Chosen:** `apply` locks the rows and makes the plan again inside the transaction. If its fingerprint differs from the approved plan, nothing is written. **Alternative:** trust the preview.
 **Why:** a preview can be minutes old. The same planner code decides both times, so the preview and the undo can't disagree.
@@ -285,3 +285,55 @@ Each entry says what was chosen, what else was considered, and why.
 
 **Chosen:** five people work while two mistakes are undone, with no fixed order. Afterwards every sale must count, no app action may have failed, and an undo may only have written over the mistake's own values. **Alternative:** only tests where each step is planned.
 **Why:** planned tests cover only the situations we thought of. This one can't be repeated exactly, so each problem it finds also gets a planned test.
+
+## Phase 7: the command-line tool, and looking after the log
+
+### 55. A new copy doesn't stop the undo (changes decision 32)
+
+**Chosen:** if the only thing that changed after the preview is new rows that copied the wrong value, the undo goes ahead, leaves those rows alone and lists them. **Alternative:** ask for a new preview, as before.
+**Why:** in a busy shop there is always one more order, so the preview could never stay valid. Nothing that the person approved is different. Any other change still stops the undo.
+
+### 56. Delete old actions by their place in the log, not only by date
+
+**Chosen:** `prune` deletes an old action only if all its changes come before every change that is kept. **Alternative:** delete everything older than the date.
+**Why:** a slow transaction can start before a mistake and change the same row after it. By date it would be deleted while the mistake stays. An undo would then no longer know about that later work and could overwrite it.
+
+### 57. Erase a whole row from the log, and say that something is missing
+
+**Chosen:** `forget` deletes every log entry about the row, under all the keys it ever had, and removes it from saved undo plans. It records the table, the number of entries and who did it, but not which row. Later previews say what is missing. **Alternative:** keep the entries and blank out personal columns.
+**Why:** Unwind can't know which columns are personal. Half-blank rows could also be put back by an undo, which would damage real data. The key isn't recorded because it can be personal itself, such as an email.
+
+### 58. The operator can't delete history
+
+**Chosen:** `prune` and `forget` need the owner's rights. The operator role can only undo and manage rules. **Alternative:** allow the operator everything.
+**Why:** undoing is daily work and can itself be undone. Deleting history can't.
+
+### 59. Try it for real, then roll back
+
+**Chosen:** before asking "are you sure?", `prune` and `forget` do the work in a transaction, count, and roll back. **Alternative:** separate counting queries.
+**Why:** the numbers come from the same code, so the two can't drift apart. It costs doing the work twice, which is fine for something done rarely.
+
+### 60. Answers belong to one preview
+
+**Chosen:** `plan --save` writes the questions, empty answers and a fingerprint of the preview to a file. `apply --answers` accepts only such a file. An unanswered question stops it with exit code 3. **Alternative:** a file with only answers, and "keep" for whatever is missing.
+**Why:** "q1: restore" means nothing without knowing what q1 was. With the fingerprint, an answer can't be used for a situation the person never saw.
+
+### 61. `--yes` skips the last confirmation, never a question
+
+**Chosen:** `--yes` only replaces "go ahead?". Without a terminal it is required, and open questions still stop the command. **Alternative:** let it accept the default answers too.
+**Why:** a script that adds `--yes` out of habit should not decide about someone's orders.
+
+### 62. Check a suggested rule when it is approved
+
+**Chosen:** approving runs the same checks as adding a rule. **Alternative:** only change its status.
+**Why:** a suggestion can come from outside and can be wrong. A wrong rule could make Unwind treat a price as a counter.
+
+### 63. Clean text before showing it
+
+**Chosen:** labels, names and values lose line breaks and control characters when they are shown. **Alternative:** print them as they are.
+**Why:** they come from the app's users. A label with a line break could fake a line such as "action 1 was undone", and control characters can rewrite what is on the screen.
+
+### 64. No password option, and no guessed database
+
+**Chosen:** the connection comes from `DATABASE_URL` or the usual `PG...` variables. If none is set, the command stops. **Alternative:** a `--password` option, and the local database by default.
+**Why:** other users of a computer can see command lines. A tool that writes data shouldn't pick a database by itself.

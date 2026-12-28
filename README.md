@@ -2,7 +2,50 @@
 
 An undo tool for one past action in a PostgreSQL database.
 
-**Status: early development.** Unwind records changes to tracked tables, previews an undo, and carries it out. So far it can only be used from code. There is no command-line tool yet.
+**Status: early development.** Unwind records changes to tracked tables, previews an undo, and carries it out. It can be used from code or from the command line. There is no web page yet.
+
+## Using it from the command line
+
+It isn't published yet, so build it first with `npm install` and `npm run build`. Then name the
+database, here in PowerShell:
+
+```powershell
+$env:DATABASE_URL = 'postgres://user:password@localhost:5432/shop'
+npx unwind init
+npx unwind track products customers orders
+npx unwind rules add counter products.stock
+npx unwind rules add copy orders.unit_price=products.price via product_id
+npx unwind doctor
+```
+
+From then on, changes to these tables are recorded. When something goes wrong:
+
+```
+npx unwind log --since 3h      # find the action
+npx unwind show 12             # see what it changed
+npx unwind plan 12             # preview the undo, changes nothing
+npx unwind apply 12            # answer the questions and undo it
+```
+
+In a script, save the preview, fill in the answers and pass them on:
+
+```
+npx unwind plan 12 --save undo.json
+npx unwind apply 12 --answers undo.json --yes
+```
+
+`prune` deletes old actions from the log, and `forget` erases one row's data from it. Every command
+explains itself with `--help`.
+
+| Exit code | Meaning                                                  |
+| --------- | -------------------------------------------------------- |
+| 0         | Done. For `plan`: there are no questions                 |
+| 2         | Wrong usage                                              |
+| 3         | Questions need answers                                   |
+| 4         | Something changed after the preview. Nothing was written |
+| 5         | Failed or stopped. For `doctor`: a problem was found     |
+
+[What Unwind can't see or do](docs/limits.md) is worth reading first.
 
 ## Development
 
