@@ -56,6 +56,26 @@ ${comparison(tally, 'same')}
 
 ${comparison(tally, 'diverged')}
 
+### Unwind's warning about refused attempts
+
+The made-up shop reports each refusal. The preview then warns if one involves the mistake's rows.
+
+${table(
+  ['', 'Same outcome', 'Different outcome'],
+  [
+    [
+      'Warned, out of all histories',
+      share(tally.warned.same.all, same.histories),
+      share(tally.warned.diverged.all, diverged.histories),
+    ],
+    [
+      'Warned, out of those with a hidden error',
+      share(tally.warned.same.withHidden, same.withHidden),
+      share(tally.warned.diverged.withHidden, diverged.withHidden),
+    ],
+  ],
+)}
+
 ### By kind of mistake
 
 ${table(

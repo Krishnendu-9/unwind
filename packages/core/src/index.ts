@@ -18,8 +18,10 @@ export type { Approved } from './planner/approval.js';
 export { InvalidAnswersError } from './planner/conflicts.js';
 export { printable } from './planner/words.js';
 export type * from './planner/plan-types.js';
+export type { Refusal } from './planner/snapshot.js';
 export type { LateCopy } from './planner/plan.js';
 export { renderPlan, renderResult, type RenderOptions } from './planner/render.js';
+export { recordRefusal, type NewRefusal } from './refusal.js';
 export {
   addRule,
   approveRule,

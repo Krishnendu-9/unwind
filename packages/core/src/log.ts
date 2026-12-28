@@ -1,8 +1,8 @@
 import type { Pool, PoolClient } from 'pg';
-import { ActionNotFoundError, loadChanges, loadErasures } from './loader.js';
+import { ActionNotFoundError, loadChanges, loadErasures, loadRefusals } from './loader.js';
 import { foldChanges, netChangedColumns } from './planner/fold.js';
 import { formatTime, groupBy, showKey, toText, type RenderOptions } from './planner/render.js';
-import type { ActionInfo } from './planner/snapshot.js';
+import type { ActionInfo, Refusal } from './planner/snapshot.js';
 import type { Cells, JsonText } from './planner/values.js';
 import { count, plain, showValue } from './planner/words.js';
 import { inTransaction } from './transaction.js';
@@ -58,6 +58,8 @@ export interface ActionDetail extends ActionSummary {
   rows: ChangedRow[];
   /** Changes that were removed from the log by `forget`. */
   erased: { table: string; changes: number }[];
+  /** What was refused because of its rows while the action was in effect. */
+  refusals: Refusal[];
 }
 
 export async function getAction(pool: Pool, actionId: number): Promise<ActionDetail> {
@@ -68,7 +70,8 @@ export async function getAction(pool: Pool, actionId: number): Promise<ActionDet
       if (!summary) {
         throw new ActionNotFoundError(actionId);
       }
-      const rows = foldChanges(await loadChanges(tx, actionId)).map((row): ChangedRow => {
+      const folded = foldChanges(await loadChanges(tx, actionId));
+      const rows = folded.map((row): ChangedRow => {
         const { table, pk, before, after } = row;
         const op = !before ? 'I' : !after ? 'D' : 'U';
         return { table, op, pk, before, after, changed: netChangedColumns(row) };
@@ -76,7 +79,18 @@ export async function getAction(pool: Pool, actionId: number): Promise<ActionDet
       const erased = (await loadErasures(tx, actionId))
         .filter(({ own }) => own)
         .map(({ table, changes }) => ({ table, changes }));
-      return { ...summary, rows, erased };
+      const { undoneBy } = summary;
+      const refusals = await loadRefusals(
+        tx,
+        actionId,
+        folded.flatMap(({ table, pk, currentPk }) => [
+          { table, pk },
+          { table, pk: currentPk },
+        ]),
+        // After an even number of undos the action is in effect again.
+        undoneBy.length % 2 === 1 ? undoneBy.at(-1) : undefined,
+      );
+      return { ...summary, rows, erased, refusals };
     },
     'isolation level repeatable read read only',
   );
@@ -175,6 +189,18 @@ export function renderAction(action: ActionDetail, options: RenderOptions = {}):
     lines.push(
       `ℹ️  ${changes} ${changes === 1 ? 'change' : 'changes'} to ${table} ${changes === 1 ? 'was' : 'were'} erased from the log`,
     );
+  }
+  if (action.refusals.length > 0) {
+    lines.push('', 'Refused later because of the same rows, perhaps because of this action:');
+    const shown = options.expand ? action.refusals : action.refusals.slice(0, ROWS_SHOWN);
+    for (const { at, actor, label, reason } of shown) {
+      lines.push(
+        `  - ${formatTime(at, options.timeZone)}  ${actor ?? 'unknown'}: ${label ?? 'no description'}${reason === null ? '' : ` (${reason})`}`,
+      );
+    }
+    if (action.refusals.length > shown.length) {
+      lines.push(`  - and ${action.refusals.length - shown.length} more`);
+    }
   }
   return toText(lines);
 }

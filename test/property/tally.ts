@@ -28,6 +28,11 @@ export class Tally {
   tried = 0;
   noMistake = 0;
   readonly byMistake = new Map<Operation['kind'], Record<Outcome, number>>();
+  /** Previews that said something was refused later, and those of them that hid an error. */
+  readonly warned = {
+    same: { all: 0, withHidden: 0 },
+    diverged: { all: 0, withHidden: 0 },
+  };
   readonly #distinct = new Set<string>();
   readonly #totals = Object.fromEntries(
     STRATEGIES.map((strategy) => [strategy, { same: none(), diverged: none() }]),
@@ -39,7 +44,11 @@ export class Tally {
       this.noMistake += 1;
       return;
     }
-    const { outcome, judgements } = verdict;
+    const { outcome, judgements, warned } = verdict;
+    if (warned) {
+      this.warned[outcome].all += 1;
+      this.warned[outcome].withHidden += judgements.unwind.hidden.length > 0 ? 1 : 0;
+    }
     this.#distinct.add(createHash('sha256').update(JSON.stringify(history)).digest('hex'));
     const kind = history.operations[history.mistake]?.kind;
     if (kind) {

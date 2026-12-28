@@ -19,6 +19,7 @@ import {
   rowKey,
   type History,
   type Probe,
+  type Refusal,
   type Snapshot,
 } from './snapshot.js';
 import type { JsonText } from './values.js';
@@ -358,6 +359,10 @@ function findWarnings(
     );
   }
 
+  if (snapshot.refusals.length > 0) {
+    add('refused', describeRefusals(snapshot.refusals));
+  }
+
   for (const { table, changes, own } of snapshot.erasures) {
     if (own) {
       add(
@@ -398,6 +403,24 @@ function findWarnings(
   return warnings;
 }
 
+const REFUSALS_SHOWN = 3;
+
+/** Names what was refused most often. Whether the action was the reason is for a person to judge. */
+function describeRefusals(refusals: readonly Refusal[]): string {
+  const times = new Map<string, number>();
+  for (const { label, reason } of refusals) {
+    const what = `${label ?? 'no description'}${reason === null ? '' : ` (${reason})`}`;
+    times.set(what, (times.get(what) ?? 0) + 1);
+  }
+  const kinds = [...times].sort(([, a], [, b]) => b - a);
+  const shown = kinds
+    .slice(0, REFUSALS_SHOWN)
+    .map(([what, n]) => (n === 1 ? what : `${what}, ${n} times`));
+  const hidden = kinds.length - shown.length;
+  const one = refusals.length === 1;
+  return `${refusals.length} ${one ? 'attempt' : 'attempts'} involving the same rows ${one ? 'was' : 'were'} refused later, and this action may be the reason: ${shown.join('; ')}${hidden > 0 ? `; and ${hidden} more` : ''}. An undo can't bring back what was never saved.`;
+}
+
 function hasColumn(snapshot: Snapshot, table: string, column: string): boolean {
   return snapshot.tables[table]?.columns.some(({ name }) => name === column) ?? false;
 }
@@ -417,6 +440,7 @@ function isCoveredByRule(snapshot: Snapshot, table: string, column: string): boo
 /**
  * Hashes everything the decisions depend on. A counter's current value is left out: the difference
  * is applied to whatever the value is by then, so one more sale doesn't make a preview out of date.
+ * Nor does one more refusal, because the undo does the same with or without it.
  */
 function fingerprint(
   actionId: number,
@@ -431,7 +455,7 @@ function fingerprint(
     const { id, kind, delta } = item;
     return { id, kind, delta };
   });
-  const seen = warnings.filter(({ kind }) => kind !== 'counter_assumption');
+  const seen = warnings.filter(({ kind }) => kind !== 'counter_assumption' && kind !== 'refused');
   return createHash('sha256')
     .update(JSON.stringify([actionId, decisions, seen, deferConstraints]))
     .digest('hex');

@@ -22,6 +22,8 @@ export interface History {
   rules: readonly Rule[];
   events: readonly UncoveredEvent[];
   erasures: readonly Erasure[];
+  /** Refusals after the action that involve its rows. */
+  refusals: readonly Refusal[];
   undone: UndoHistory;
 }
 
@@ -125,6 +127,15 @@ export interface Erasure {
   changes: number;
   /** Whether they belonged to the action itself, or to a later one. */
   own: boolean;
+}
+
+/** Something the app refused to do, as the app reported it. */
+export interface Refusal {
+  label: string | null;
+  reason: string | null;
+  actor: string | null;
+  /** UTC, ISO 8601. */
+  at: string;
 }
 
 export interface UncoveredEvent {

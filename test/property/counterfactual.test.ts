@@ -141,9 +141,14 @@ describe('histories with a known answer', () => {
   // The next two are limits. They show that the test notices when Unwind is wrong.
 
   it('limit: an order that was refused because of the mistake never comes back', async () => {
-    const { outcome, judgements } = await play({ kind: 'deleteCustomer', email: ASHA }, order);
+    const { outcome, judgements, warned } = await play(
+      { kind: 'deleteCustomer', email: ASHA },
+      order,
+    );
     expect(outcome).toBe('diverged');
     expect(judgements.unwind.hidden).toContain('orders 101 unit_price');
+    // At least the preview says that something was refused.
+    expect(warned).toBe(true);
   });
 
   it('limit: a counted total typed over a counter is treated as a sale', async () => {

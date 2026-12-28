@@ -46,6 +46,15 @@ leaves **6,511**, of which 6,511 are different from each other.
 | Questions asked                        | 296         | 345          | 105         |
 | Questions that were not needed         | 23 (7.8%)   | 96 (27.8%)   | 4 (3.8%)    |
 
+### Unwind's warning about refused attempts
+
+The made-up shop reports each refusal. The preview then warns if one involves the mistake's rows.
+
+|                                          | Same outcome | Different outcome |
+| ---------------------------------------- | ------------ | ----------------- |
+| Warned, out of all histories             | 561 (9.4%)   | 347 (60.7%)       |
+| Warned, out of those with a hidden error | 0            | 321 (66.6%)       |
+
 ### By kind of mistake
 
 | Mistake           | Same outcome | Different outcome |
@@ -68,6 +77,14 @@ leaves **6,511**, of which 6,511 are different from each other.
   refused, that order was never saved, so no undo can bring it back. The share there is out of the
   histories where this happened, not out of all of them. Unwind is no better than the others here,
   and it had hidden errors more often than row conflict.
+- **The warning about refused attempts finds one half of that limit.** We looked closer at a smaller
+  sample of 2,400 histories. Where the mistake caused a refusal and the undo missed something, 69 of
+  70 previews warned. Most of the others were the opposite case: the mistake let something succeed
+  that should have been refused, such as a sale from stock that wasn't there. Nothing was refused,
+  so there is nothing to warn about.
+- **Many of these warnings are false alarms.** 561 of the 908 came where the same things would have
+  been refused without the mistake. The warning says that the mistake may be the reason, not that it
+  is. It never counts as a question here.
 - **Unwind asks fewer questions than row conflict, but more of them turn out to be unnecessary.** A
   common reason is that someone typed in a new price after the mistake. The log can't tell that from
   a price worked out from the wrong one, so Unwind asks.

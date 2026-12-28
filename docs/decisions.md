@@ -364,3 +364,35 @@ Each entry says what was chosen, what else was considered, and why.
 
 **Chosen:** an undo keeps reading everything three times: before locking, after locking, and after it has finished. **Alternative:** skip one of them to save time.
 **Why:** each one catches something else: an outdated preview, a change made just before the lock, and orders that copied the wrong price at the last moment. The time grows with the number of rows, and most mistakes are much smaller than 30,000 rows.
+
+## Phase 9: refused attempts
+
+### 70. The app reports what it refused
+
+**Chosen:** the app calls `recordRefusal` with the row that caused the refusal, such as the missing customer. **Alternative:** find refusals in the database's error log.
+**Why:** the database never sees most refusals, because the app checks first and gives up. Only the app knows what the person wanted to do and which row was in the way.
+
+### 71. One row, and only the row that caused it
+
+**Chosen:** a refusal names one row. **Alternative:** list every row that the attempt involved.
+**Why:** an order involves a customer and a product. If the customer was missing, a mistake in the product's price has nothing to do with it. Naming only the cause keeps false alarms down.
+
+### 72. A warning, not a question
+
+**Chosen:** the preview counts the refusals after the mistake that name one of its rows, and says that the mistake may be the reason. **Alternative:** ask about each one, or suggest doing it again.
+**Why:** there is nothing to restore, because the order was never saved, and the shop may not want it any more. In the random tests, a hidden error with this warning still counts as a hidden error.
+
+### 73. A new refusal doesn't make the preview out of date
+
+**Chosen:** leave this warning out of the preview's fingerprint. **Alternative:** ask for a new preview after each refusal.
+**Why:** the undo writes the same values with or without it. While a mistake is live, refusals can keep coming, and they shouldn't hold up the repair.
+
+### 74. A role of its own for reporting
+
+**Chosen:** a new role, `unwind_app`, may call this one function and nothing else in the schema. The app's database user has to be made a member. **Alternative:** let every database user call it.
+**Why:** apps still can't read or change the log (decision 18). A user who may only read data shouldn't be able to add false warnings. It is one extra step, and only for shops that use this.
+
+### 75. Report after the refused transaction has ended
+
+**Chosen:** `recordRefusal` takes the connection pool and not the running transaction. **Alternative:** accept either.
+**Why:** a refused transaction is rolled back, and a report inside it would disappear without an error.

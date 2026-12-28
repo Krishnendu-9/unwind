@@ -108,6 +108,7 @@ export interface Warning {
     | 'external'
     | 'late_copies'
     | 'no_rules'
+    | 'refused'
     | 'uncovered_event'
     | 'unchecked_index'
     | 'unrecorded_children';

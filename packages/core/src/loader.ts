@@ -12,6 +12,7 @@ import {
   type LaterChange,
   type LoggedChange,
   type Probe,
+  type Refusal,
   type Rule,
   type Snapshot,
   type TableFacts,
@@ -75,6 +76,7 @@ export async function loadSnapshot(tx: PoolClient, actionId: number): Promise<Sn
     rules,
     events: await loadEvents(tx, actionId, [...involved]),
     erasures: await loadErasures(tx, actionId),
+    refusals: await loadRefusals(tx, actionId, ownRows),
     undone: await loadUndoHistory(tx, actionId),
   };
   return { ...history, matches: await lookUp(tx, neededProbes(history), tables) };
@@ -114,7 +116,7 @@ export async function loadChanges(tx: PoolClient, actionId: number): Promise<Log
   return rows.map((row) => ({ ...row, id: Number(row.id) }));
 }
 
-interface RowRef {
+export interface RowRef {
   table: string;
   pk: JsonText;
 }
@@ -176,6 +178,38 @@ export async function loadErasures(tx: PoolClient, actionId: number): Promise<Er
      from unwind.erasure where action_id >= $1
      group by 1, 3 order by 3 desc, 1`,
     [actionId],
+  );
+  return rows;
+}
+
+/** Reads what was refused because of these rows after the action, and before `until` if given. */
+export async function loadRefusals(
+  tx: PoolClient,
+  actionId: number,
+  refs: readonly RowRef[],
+  until?: number,
+): Promise<Refusal[]> {
+  const unique = uniqueRefs(refs);
+  const { rows } = await tx.query<Refusal>(
+    `with recent as materialized (
+       select * from unwind.refused_attempt
+       where created_at >= (select created_at from unwind.action where id = $1)
+         and ($4::bigint is null
+           or created_at < (select created_at from unwind.action where id = $4))
+     ),
+     touched as (
+       select w.table_name, (
+         select jsonb_object_agg(key, value) from jsonb_each_text(w.pk::jsonb)
+       ) as pk
+       from unnest($2::text[], $3::text[]) w (table_name, pk)
+     )
+     select label, reason, actor,
+            to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as at
+     from recent r
+     where exists (
+       select from touched t where t.table_name = r.refs ->> 'table' and t.pk = r.refs -> 'pk')
+     order by r.id`,
+    [actionId, unique.map(({ table }) => table), unique.map(({ pk }) => pk), until ?? null],
   );
   return rows;
 }
