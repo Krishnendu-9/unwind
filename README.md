@@ -34,6 +34,28 @@ npx unwind plan 12 --save undo.json
 npx unwind apply 12 --answers undo.json --yes
 ```
 
+### Reporting what was refused
+
+If a mistake deletes a customer, their next order is refused and never saved. No undo can bring it
+back, but the preview can tell you about it if the app reports refusals:
+
+```ts
+import { recordRefusal } from '@unwind/core';
+
+// After the refused transaction has ended:
+await recordRefusal(pool, {
+  table: 'customers',
+  pk: { id: 7 }, // the row that caused the refusal
+  label: 'Place an order',
+  reason: 'customer not found',
+});
+```
+
+Other languages can call the SQL function `unwind.record_refusal`. Allow the app's database user to
+report with `grant unwind_app to shop_app;`. It can't read or change the log.
+
+### Looking after the log
+
 `prune` deletes old actions from the log, and `forget` erases one row's data from it. Every command
 explains itself with `--help`.
 

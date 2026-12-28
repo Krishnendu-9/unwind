@@ -28,7 +28,10 @@ What Unwind cannot see or does not support. This list grows as each part is buil
 
 ## What a preview can't know
 
-- Actions that never happened because of the mistake. If a customer was deleted and their next order was refused, that order was never saved. [Results](results.md) shows how often this left something wrong in random tests.
+- Actions that never happened because of the mistake. If a customer was deleted and their next order was refused, that order was never saved. [Results](results.md) shows how often this left something wrong in random tests. If the app reports refusals, the preview names them, but an undo still can't bring them back.
+- Actions that only succeeded because of the mistake, such as a sale from stock that was entered by mistake. They stay, and nothing warns about them.
+- Whether the mistake really caused a refusal. The warning only means that both involve the same row.
+- Refusals that the app doesn't report, or that name another row. An app that looks a customer up by email and finds nobody may not know which row is missing.
 - Whether a later change to a counter added an amount or typed in a new total. Unwind assumes it added or subtracted, and says so.
 - Copies that no rule describes. The preview names the changed columns that no rule mentions.
 - Copies whose own primary key was changed afterwards.
