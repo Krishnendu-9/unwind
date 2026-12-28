@@ -1,0 +1,8 @@
+dev_docs/
+node_modules/
+dist/
+coverage/
+.env
+.env.*
+.claude/settings.local.json
+*.log
