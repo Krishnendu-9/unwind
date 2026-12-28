@@ -157,7 +157,8 @@ describe('the web page', () => {
     expect(await shopNow()).toEqual({ prices: [10, 25, 5], paid: [10, 10] });
 
     await page.getByRole('link', { name: 'Back to the list' }).click();
-    const first = page.getByRole('listitem').first();
+    // The result has lists too, and stays on the screen for a moment.
+    const first = page.locator('.actions li').first();
     expect(await first.innerText()).toMatch(/Undo of action \d+: Change price of shoes\s+Asha,/);
     await page.getByText(/^Undone by action \d+\.$/).waitFor();
     expect(complaints).toEqual([]);
@@ -269,6 +270,7 @@ describe('the web page', () => {
     await expect.poll(() => page.getByRole('dialog').count()).toBe(0);
     await undoButton().focus();
     await page.keyboard.press('Enter');
+    await page.getByRole('dialog').waitFor();
     await page.keyboard.press('Enter');
     await page.getByRole('heading', { name: 'Done.' }).waitFor();
   });
