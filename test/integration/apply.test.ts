@@ -2,6 +2,7 @@ import { apply, InvalidAnswersError, plan, renderResult, type ApplyResult } from
 import type pg from 'pg';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act as runSql, outline, placeOrder } from '../support/actions.js';
+import { waitUntilBlocked } from '../support/blocking.js';
 import type { TestDatabase } from '../support/database.js';
 import { createDemoShop } from '../support/demo.js';
 
@@ -155,7 +156,7 @@ describe('a preview that is out of date', () => {
       await priya.query('begin');
       await priya.query('update products set price = 12 where id = 1');
       const pending = apply(pool, mistake, approved);
-      await waitUntilBlocked();
+      await waitUntilBlocked(pool);
       await priya.query('commit');
       expect((await pending).status).toBe('stale');
     } finally {
@@ -184,7 +185,7 @@ describe('a preview that is out of date', () => {
       await other.query('begin');
       await other.query("insert into customers (email) values ('ben@example.test')");
       const pending = apply(pool, mistake, approved);
-      await waitUntilBlocked();
+      await waitUntilBlocked(pool);
       await other.query('commit');
       const result = await pending;
       expect(result.status).toBe('stale');
@@ -194,20 +195,6 @@ describe('a preview that is out of date', () => {
     }
   });
 });
-
-/** Waits until some other connection is waiting for a lock. */
-async function waitUntilBlocked(): Promise<void> {
-  for (;;) {
-    const { rowCount } = await pool.query(
-      `select from pg_stat_activity
-       where datname = current_database() and wait_event_type = 'Lock'`,
-    );
-    if (rowCount) {
-      return;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-}
 
 describe('undoing an undo', () => {
   const mistakes: [name: string, sql: string][] = [
@@ -329,7 +316,7 @@ describe('copies saved too late', () => {
         'insert into orders (customer_id, product_id, unit_price) values (1, 1, 100)',
       );
       const pending = apply(pool, mistake, approved);
-      await waitUntilBlocked();
+      await waitUntilBlocked(pool);
       await app.query('commit');
       const result = await pending;
       expect(result.status).toBe('stale');
