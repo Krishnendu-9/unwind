@@ -1,9 +1,11 @@
 export { apply, type Answers, type ApplyOptions, type ApplyResult } from './apply.js';
+export { describeError } from './errors.js';
 export { doctor, renderDoctor, type DoctorReport, type Finding } from './doctor.js';
 export { forget, prune, type ForgetResult, type PruneResult } from './housekeeping.js';
 export { install, type InstallResult } from './install.js';
 export { ActionNotFoundError } from './loader.js';
 export {
+  describeAction,
   getAction,
   listActions,
   renderAction,
@@ -16,6 +18,16 @@ export {
 export { plan } from './plan-action.js';
 export type { Approved } from './planner/approval.js';
 export { InvalidAnswersError } from './planner/conflicts.js';
+export {
+  describePreview,
+  describeResult,
+  rowNames,
+  type LineView,
+  type PreviewView,
+  type QuestionView,
+  type ResultView,
+  type RowView,
+} from './planner/describe.js';
 export { printable } from './planner/words.js';
 export type * from './planner/plan-types.js';
 export type { Refusal } from './planner/snapshot.js';

@@ -1,8 +1,10 @@
 import type { Draft } from './classify.js';
+import { showKey } from './describe.js';
 import type { FoldedRow } from './fold.js';
 import type { AskReason } from './plan-types.js';
 import { probeKey, rowKey, type History, type Probe, type Snapshot } from './snapshot.js';
 import { canonical, sameValue, toJsonObject, type Cells, type JsonText } from './values.js';
+import { plain } from './words.js';
 
 /** Something in the database that a write depends on. */
 interface Dependency {
@@ -180,7 +182,7 @@ export function arrange(
   const problem = blocked ?? stuck[0];
   if (problem) {
     throw new InvalidAnswersError(
-      `${problem.table} ${problem.pk} can't be restored with these answers, because it depends on another row that they leave as it is`,
+      `The row ${showKey(problem.pk)} of ${plain(problem.table)} can't be put back with these answers, because it depends on another row that they leave as it is`,
     );
   }
   return settled;

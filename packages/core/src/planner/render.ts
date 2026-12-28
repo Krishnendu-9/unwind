@@ -1,7 +1,15 @@
 import type { ApplyResult } from '../apply.js';
-import type { AskItem, Plan, PlanItem, Write, WriteItem } from './plan-types.js';
-import { isNegative, type JsonText } from './values.js';
-import { count, NOTES, plain, printable, showActor, showValue } from './words.js';
+import {
+  asksById,
+  describeNotes,
+  describeResult,
+  groupKept,
+  groupWrites,
+  showKey,
+  writesOf,
+} from './describe.js';
+import type { Plan, Write } from './plan-types.js';
+import { printable, showActor, showValue } from './words.js';
 
 export interface RenderOptions {
   /** Show every row instead of the first few of each group. */
@@ -11,8 +19,6 @@ export interface RenderOptions {
 }
 
 const ROWS_SHOWN = 3;
-/** Late copies have to be found by hand, so more of them are listed. */
-const LATE_ROWS_SHOWN = 20;
 
 /** Joins lines into text. Nothing inside a line can start another one. */
 export function toText(lines: readonly string[]): string {
@@ -21,7 +27,7 @@ export function toText(lines: readonly string[]): string {
 
 /** Writes a plan as the text a person reads before deciding. */
 export function renderPlan(plan: Plan, options: RenderOptions = {}): string {
-  const { action, groups, items, kept, warnings } = plan;
+  const { action, groups, items, warnings } = plan;
   const time = (at: string): string => formatTime(at, options.timeZone);
   const lines = [
     `Undo preview for action ${action.id}: ${action.label ?? 'no description'}`,
@@ -29,29 +35,17 @@ export function renderPlan(plan: Plan, options: RenderOptions = {}): string {
     '',
   ];
 
-  const writes = items.filter(
-    (item): item is WriteItem => item.kind !== 'ask' && item.kind !== 'note',
-  );
-  for (const group of groupBy(writes, (item) => [item.kind, item.table, columnOf(item)])) {
-    lines.push(`✅ ${describeWrites(group)}`);
+  for (const group of groupWrites(writesOf(plan))) {
+    lines.push(`✅ ${group.text}`);
     if (options.expand) {
-      lines.push(...group.map((item) => `     ${showKey(item.pk)}${describeChange(item)}`));
+      lines.push(...group.items.map((item) => `     ${showKey(item.pk)}${describeChange(item)}`));
     }
   }
-  for (const group of groupBy(kept, ({ table, column, by }) => [table, column, by.actor])) {
-    const [first] = group;
-    if (first) {
-      const rows = group.reduce((sum, change) => sum + change.rows, 0);
-      const when = group.length === 1 ? ` (${time(first.by.at)})` : '';
-      lines.push(
-        `✅ ${count(rows, first.table)}: ${plain(first.column)} keeps the later change by ${showActor(first.by)}${when}`,
-      );
-    }
+  for (const { text, at } of groupKept(plan)) {
+    lines.push(`✅ ${text}${at === null ? '' : ` (${time(at)})`}`);
   }
 
-  const asks = new Map(
-    items.filter((item): item is AskItem => item.kind === 'ask').map((item) => [item.id, item]),
-  );
+  const asks = asksById(plan);
   for (const group of groups) {
     lines.push(`⚠️  [${group.id}] ${group.title}`, `     ${group.explanation}`);
     const shown = options.expand ? group.itemIds : group.itemIds.slice(0, ROWS_SHOWN);
@@ -76,15 +70,7 @@ export function renderPlan(plan: Plan, options: RenderOptions = {}): string {
     lines.push(`     ${choices.join('; ')}`);
   }
 
-  const notes = items.filter((item) => item.kind === 'note');
-  for (const group of groupBy(notes, (item) => [item.reason, item.table, item.column ?? ''])) {
-    const [first] = group;
-    if (first) {
-      lines.push(
-        `ℹ️  ${NOTES[first.reason](count(group.length, first.table), plain(first.column ?? ''))}`,
-      );
-    }
-  }
+  lines.push(...describeNotes(plan).map((note) => `ℹ️  ${note}`));
   lines.push(...warnings.map(({ message }) => `ℹ️  ${message}`));
   if (items.length === 0) {
     lines.push('There is nothing to undo.');
@@ -94,71 +80,17 @@ export function renderPlan(plan: Plan, options: RenderOptions = {}): string {
 
 /** Writes the outcome of an undo as text: what changed, what was left, and why. */
 export function renderResult(result: ApplyResult): string {
-  const { id } = result.plan.action;
-  const nothing = 'Nothing was changed.';
-  switch (result.status) {
-    case 'stale':
-      return `Action ${id} was not undone, because something changed after the preview. ${nothing} Look at the new preview and decide again.\n`;
-    case 'failed':
-      return `Action ${id} was not undone. ${nothing}\n${toText([`Reason: ${result.reason}`])}`;
-    case 'unchanged':
-      return `There was nothing to write for action ${id}. ${nothing}\n`;
-    case 'already_undone':
-      return `${result.plan.warnings.map(({ message }) => message).join('\n')} ${nothing}\n`;
-    case 'applied':
-      break;
+  const { status, message, done, left, info } = describeResult(result);
+  if (status !== 'applied') {
+    return toText([message, ...info]);
   }
-  const lines = [`Action ${id} was undone. This undo is action ${result.undoActionId}.`, ''];
-  for (const group of groupBy(result.written, (item) => [item.kind, item.table, columnOf(item)])) {
-    lines.push(`✅ ${describeWrites(group)}`);
-  }
-  for (const group of groupBy(result.kept, ({ groupId }) => [groupId])) {
-    const question = result.plan.groups.find((candidate) => candidate.id === group[0]?.groupId);
-    if (question) {
-      const some = group.length < question.itemIds.length ? ` (${group.length} of them)` : '';
-      lines.push(`⚠️  Left as it was${some}: ${question.title}`);
-    }
-  }
-  for (const { table, rows } of result.sideEffects) {
-    lines.push(`ℹ️  App triggers also changed ${count(rows, table)}`);
-  }
-  for (const group of groupBy(result.lateCopies, ({ table, column }) => [table, column])) {
-    const [first] = group;
-    if (first) {
-      const shown = group.slice(0, LATE_ROWS_SHOWN).map(({ pk }) => showKey(pk));
-      const more = group.length > shown.length ? ` and ${group.length - shown.length} more` : '';
-      lines.push(
-        `ℹ️  ${count(group.length, first.table)} ${group.length === 1 ? 'was' : 'were'} saved after the preview and may hold a wrong ${plain(first.column)}: ${shown.join(', ')}${more}. Nothing was done with ${group.length === 1 ? 'it' : 'them'}. Check by hand.`,
-      );
-    }
-  }
-  return toText(lines);
-}
-
-function describeWrites(group: readonly WriteItem[]): string {
-  const [first] = group;
-  if (!first) {
-    return '';
-  }
-  const rows = count(group.length, first.table);
-  switch (first.kind) {
-    case 'restore_value':
-      return `${rows}: ${plain(first.column)} goes back to the old value`;
-    case 'reverse_delta': {
-      const column = plain(first.column);
-      if (group.length > 1) {
-        return `${rows}: ${column} is corrected by the difference, and later changes are kept`;
-      }
-      const amount = isNegative(first.delta)
-        ? `${first.delta.slice(1)} added back`
-        : `${first.delta} taken off again`;
-      return `${rows}: ${column} has ${amount} (${first.from} becomes ${first.expectedAfter}), and later changes are kept`;
-    }
-    case 'reinsert_row':
-      return `${rows} put back`;
-    case 'delete_row':
-      return `${rows} added by the action removed again`;
-  }
+  return toText([
+    message,
+    '',
+    ...done.map((line) => `✅ ${line}`),
+    ...left.map((line) => `⚠️  Left as it was: ${line}`),
+    ...info.map((line) => `ℹ️  ${line}`),
+  ]);
 }
 
 function describeChange(write: Write): string {
@@ -172,15 +104,6 @@ function describeChange(write: Write): string {
   }
 }
 
-function columnOf(item: PlanItem): string {
-  return 'column' in item ? (item.column ?? '') : '';
-}
-
-/** `{"id": 7}` becomes "id 7". */
-export function showKey(pk: JsonText): string {
-  return pk.slice(1, -1).replace(/"((?:[^"\\]|\\.)*)": /g, (_match, name: string) => `${name} `);
-}
-
 export function formatTime(at: string, timeZone: string | undefined): string {
   return new Intl.DateTimeFormat('en-GB', {
     day: 'numeric',
@@ -190,18 +113,4 @@ export function formatTime(at: string, timeZone: string | undefined): string {
     minute: '2-digit',
     ...(timeZone === undefined ? {} : { timeZone }),
   }).format(new Date(at));
-}
-
-export function groupBy<T>(items: readonly T[], keyOf: (item: T) => unknown[]): T[][] {
-  const groups = new Map<string, T[]>();
-  for (const item of items) {
-    const key = JSON.stringify(keyOf(item));
-    const group = groups.get(key);
-    if (group) {
-      group.push(item);
-    } else {
-      groups.set(key, [item]);
-    }
-  }
-  return [...groups.values()];
 }
