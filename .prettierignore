@@ -1,0 +1,5 @@
+dist/
+coverage/
+dev_docs/
+.claude/
+package-lock.json
