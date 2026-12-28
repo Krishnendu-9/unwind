@@ -1,7 +1,7 @@
 import type { ApplyResult } from '../apply.js';
 import type { AskItem, Plan, PlanItem, Write, WriteItem } from './plan-types.js';
 import { isNegative, type JsonText } from './values.js';
-import { count, NOTES, plain, showActor, showValue } from './words.js';
+import { count, NOTES, plain, printable, showActor, showValue } from './words.js';
 
 export interface RenderOptions {
   /** Show every row instead of the first few of each group. */
@@ -11,6 +11,13 @@ export interface RenderOptions {
 }
 
 const ROWS_SHOWN = 3;
+/** Late copies have to be found by hand, so more of them are listed. */
+const LATE_ROWS_SHOWN = 20;
+
+/** Joins lines into text. Nothing inside a line can start another one. */
+export function toText(lines: readonly string[]): string {
+  return `${lines.map(printable).join('\n')}\n`;
+}
 
 /** Writes a plan as the text a person reads before deciding. */
 export function renderPlan(plan: Plan, options: RenderOptions = {}): string {
@@ -82,7 +89,7 @@ export function renderPlan(plan: Plan, options: RenderOptions = {}): string {
   if (items.length === 0) {
     lines.push('There is nothing to undo.');
   }
-  return `${lines.join('\n')}\n`;
+  return toText(lines);
 }
 
 /** Writes the outcome of an undo as text: what changed, what was left, and why. */
@@ -93,7 +100,7 @@ export function renderResult(result: ApplyResult): string {
     case 'stale':
       return `Action ${id} was not undone, because something changed after the preview. ${nothing} Look at the new preview and decide again.\n`;
     case 'failed':
-      return `Action ${id} was not undone. ${nothing}\nReason: ${result.reason}\n`;
+      return `Action ${id} was not undone. ${nothing}\n${toText([`Reason: ${result.reason}`])}`;
     case 'unchanged':
       return `There was nothing to write for action ${id}. ${nothing}\n`;
     case 'already_undone':
@@ -115,12 +122,17 @@ export function renderResult(result: ApplyResult): string {
   for (const { table, rows } of result.sideEffects) {
     lines.push(`ℹ️  App triggers also changed ${count(rows, table)}`);
   }
-  if (result.lateCopies.length > 0) {
-    lines.push(
-      `ℹ️  ${result.lateCopies.length} copies of the wrong value were saved while the undo ran. Preview action ${id} again to see them.`,
-    );
+  for (const group of groupBy(result.lateCopies, ({ table, column }) => [table, column])) {
+    const [first] = group;
+    if (first) {
+      const shown = group.slice(0, LATE_ROWS_SHOWN).map(({ pk }) => showKey(pk));
+      const more = group.length > shown.length ? ` and ${group.length - shown.length} more` : '';
+      lines.push(
+        `ℹ️  ${count(group.length, first.table)} ${group.length === 1 ? 'was' : 'were'} saved after the preview and may hold a wrong ${plain(first.column)}: ${shown.join(', ')}${more}. Nothing was done with ${group.length === 1 ? 'it' : 'them'}. Check by hand.`,
+      );
+    }
   }
-  return `${lines.join('\n')}\n`;
+  return toText(lines);
 }
 
 function describeWrites(group: readonly WriteItem[]): string {
@@ -165,11 +177,11 @@ function columnOf(item: PlanItem): string {
 }
 
 /** `{"id": 7}` becomes "id 7". */
-function showKey(pk: JsonText): string {
+export function showKey(pk: JsonText): string {
   return pk.slice(1, -1).replace(/"((?:[^"\\]|\\.)*)": /g, (_match, name: string) => `${name} `);
 }
 
-function formatTime(at: string, timeZone: string | undefined): string {
+export function formatTime(at: string, timeZone: string | undefined): string {
   return new Intl.DateTimeFormat('en-GB', {
     day: 'numeric',
     month: 'short',
@@ -180,7 +192,7 @@ function formatTime(at: string, timeZone: string | undefined): string {
   }).format(new Date(at));
 }
 
-function groupBy<T>(items: readonly T[], keyOf: (item: T) => unknown[]): T[][] {
+export function groupBy<T>(items: readonly T[], keyOf: (item: T) => unknown[]): T[][] {
   const groups = new Map<string, T[]>();
   for (const item of items) {
     const key = JSON.stringify(keyOf(item));

@@ -318,11 +318,74 @@ describe('copies saved too late', () => {
       const pending = apply(pool, mistake, approved);
       await waitUntilBlocked(pool);
       await app.query('commit');
-      const result = await pending;
-      expect(result.status).toBe('stale');
-      expect(outline(result.plan)).toContain('ask copied_value orders {"id": 1} unit_price');
+      expect(await pending).toMatchObject({
+        status: 'applied',
+        lateCopies: [{ table: 'public.orders', pk: '{"id": 1}', column: 'unit_price' }],
+      });
     } finally {
       app.release();
     }
+  });
+});
+
+describe('orders that arrive between the preview and the undo', () => {
+  let mistake: number;
+
+  beforeEach(async () => {
+    mistake = await act('rahul', 'Wrong price', 'update products set price = 100 where id = 1');
+  });
+
+  it('do not stop the undo, and are left alone and listed', async () => {
+    await act('ben', 'Order 1', placeOrder(2, 1));
+    const approved = await plan(pool, mistake);
+    await act('ben', 'Order 2', placeOrder(2, 1));
+
+    // "Restore" was the answer for the one order in the preview, not for the new one.
+    const result = await apply(pool, mistake, approved, { answers: { q1: 'restore' } });
+    expect(result).toMatchObject({
+      status: 'applied',
+      lateCopies: [{ pk: '{"id": 2}' }],
+    });
+    expect(renderResult(result)).toContain('1 order was saved after the preview');
+    expect(renderResult(result)).toContain('id 2');
+    expect(await contents()).toMatchObject({
+      products: [{ price: 10 }, {}, {}],
+      orders: [
+        { id: 1, unit_price: 10 },
+        { id: 2, unit_price: 100 },
+      ],
+    });
+  });
+
+  it('are listed even if they copied a price that someone set on purpose', async () => {
+    await act('priya', 'Set price', 'update products set price = 25 where id = 1');
+    await act('ravi', 'Wrong name', "update products set name = 'x' where id = 2");
+    const both = await act(
+      'rahul',
+      'Wrong again',
+      'update products set price = price * 10, stock = stock - 1 where id in (1, 2)',
+    );
+    await act('priya', 'Set price', 'update products set price = 30 where id = 1');
+    const approved = await plan(pool, both);
+    await act('ben', 'Order', placeOrder(2, 1));
+    expect(await apply(pool, both, approved)).toMatchObject({
+      status: 'applied',
+      lateCopies: [{ pk: '{"id": 1}' }],
+    });
+  });
+
+  it('still make the preview out of date if an order in it has changed', async () => {
+    await act('ben', 'Order 1', placeOrder(2, 1));
+    const approved = await plan(pool, mistake);
+    await act('ben', 'Order 2', placeOrder(2, 1));
+    await act('ben', 'Discount', 'update orders set unit_price = 90 where id = 1');
+    expect((await apply(pool, mistake, approved)).status).toBe('stale');
+  });
+
+  it('still make the preview out of date if anything else has changed', async () => {
+    const approved = await plan(pool, mistake);
+    await act('ben', 'Order 2', placeOrder(2, 1));
+    await act('priya', 'Set price', 'update products set price = 12 where id = 1');
+    expect((await apply(pool, mistake, approved)).status).toBe('stale');
   });
 });
