@@ -28,9 +28,11 @@ What Unwind cannot see or does not support. This list grows as each part is buil
 
 ## What a preview can't know
 
+- Actions that never happened because of the mistake. If a customer was deleted and their next order was refused, that order was never saved. [Results](results.md) shows how often this left something wrong in random tests.
 - Whether a later change to a counter added an amount or typed in a new total. Unwind assumes it added or subtracted, and says so.
 - Copies that no rule describes. The preview names the changed columns that no rule mentions.
 - Copies whose own primary key was changed afterwards.
+- What the right value is when a later change brought the old value back. The preview asks a person to check, but has nothing to suggest.
 - Values worked out by a formula, such as a total, unless a rule covers them.
 - Whether an expression index, a partial unique index, an exclusion constraint or a check constraint would refuse an old value. The first three are named in the preview. If any constraint is broken, the undo stops without changing anything.
 
