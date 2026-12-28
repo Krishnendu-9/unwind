@@ -1,0 +1,147 @@
+import { canonical, toJsonObject, type Cells, type JsonText } from './values.js';
+
+/** Everything the planner knows. The loader fills it in, and the planner reads nothing else. */
+export interface Snapshot extends History {
+  /** Answers to `neededProbes(history)`, by probe key: primary keys of the matching rows. */
+  matches: Readonly<Record<string, readonly JsonText[]>>;
+}
+
+/** What is known before the planner asks for further facts. */
+export interface History {
+  action: ActionInfo;
+  /** The action's own changes, in the order they happened. */
+  changes: readonly LoggedChange[];
+  /** Changes by other actions to the same rows, and to rows that copies were taken from. */
+  laterChanges: readonly LaterChange[];
+  /** The actions behind `laterChanges`, by id. */
+  laterActions: Readonly<Record<number, ActionInfo>>;
+  /** Current rows, by `rowKey`. A row that doesn't exist is left out. */
+  currentRows: Readonly<Record<string, Cells>>;
+  copies: readonly WrittenCopy[];
+  tables: Readonly<Record<string, TableFacts>>;
+  rules: readonly Rule[];
+  events: readonly UncoveredEvent[];
+}
+
+export interface ActionInfo {
+  id: number;
+  label: string | null;
+  actor: string | null;
+  source: 'app' | 'unwind' | 'unknown';
+  /** UTC, ISO 8601. */
+  at: string;
+}
+
+export interface LoggedChange {
+  id: number;
+  table: string;
+  op: 'I' | 'U' | 'D';
+  pk: JsonText;
+  /** Set only if the change moved the row to another primary key. */
+  newPk: JsonText | null;
+  before: Cells | null;
+  after: Cells | null;
+  schemaVersion: number;
+}
+
+export interface LaterChange {
+  id: number;
+  actionId: number;
+  table: string;
+  op: 'I' | 'U' | 'D';
+  pk: JsonText;
+  newPk: JsonText | null;
+  /** Columns the update changed or named, including those saved with the same value. */
+  touched: readonly string[];
+}
+
+/** A row that was written after the mistake and matches an approved copy rule. */
+export interface WrittenCopy {
+  table: string;
+  pk: JsonText;
+  column: string;
+  firstWriteId: number;
+  lastWriteId: number;
+  source: { table: string; pk: JsonText; column: string; since: number };
+}
+
+export interface TableFacts {
+  name: string;
+  /** Null if the table isn't tracked. */
+  schemaVersion: number | null;
+  /** Set if the table no longer matches what was stored when it was last tracked. */
+  drift: string | null;
+  pk: readonly string[];
+  columns: readonly { name: string; generated: boolean }[];
+  uniques: readonly { columns: readonly string[]; nullsEqual: boolean }[];
+  /** Unique indexes on expressions or part of the table, and exclusion constraints. */
+  uncheckedIndexes: readonly string[];
+  foreignKeys: readonly ForeignKey[];
+  /** The app's own triggers. */
+  triggers: readonly { name: string; events: readonly ('I' | 'U' | 'D')[] }[];
+}
+
+export interface ForeignKey {
+  columns: readonly string[];
+  parent: string;
+  parentColumns: readonly string[];
+  /** What happens to the child when its parent is deleted. */
+  onDelete: 'nothing' | 'delete' | 'overwrite';
+  deferrable: boolean;
+}
+
+export interface Rule {
+  id: number;
+  kind: 'counter' | 'copy' | 'ignore' | 'external';
+  table: string;
+  column: string;
+  sourceTable: string | null;
+  sourceColumn: string | null;
+  /** For copy rules: column of `table` to the column of `sourceTable` it refers to. */
+  join: Readonly<Record<string, string>> | null;
+  minValue: JsonText | null;
+}
+
+export interface UncoveredEvent {
+  kind: 'truncate' | 'ddl' | 'untracked_write';
+  table: string;
+  detail: string;
+}
+
+export function rowKey(table: string, pk: JsonText): string {
+  return `${table} ${canonical(pk)}`;
+}
+
+export function cellKey(table: string, pk: JsonText, column: string): string {
+  return `${rowKey(table, pk)} ${column}`;
+}
+
+/** Groups later changes by row, under both keys if a change moved the row. */
+export function indexByRow(changes: readonly LaterChange[]): Map<string, LaterChange[]> {
+  const index = new Map<string, LaterChange[]>();
+  for (const change of changes) {
+    const keys = new Set([change.pk, change.newPk ?? change.pk]);
+    for (const pk of keys) {
+      const key = rowKey(change.table, pk);
+      const list = index.get(key);
+      if (list) {
+        list.push(change);
+      } else {
+        index.set(key, [change]);
+      }
+    }
+  }
+  return index;
+}
+
+/** A question for the loader: which rows of `table` hold these values? */
+export interface Probe {
+  table: string;
+  values: Cells;
+  /** Whether two nulls count as equal. */
+  nullsEqual: boolean;
+}
+
+export function probeKey(probe: Probe): string {
+  return `${probe.table} ${canonical(toJsonObject(probe.values))}`;
+}
