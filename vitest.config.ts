@@ -2,24 +2,48 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 
 // Tests run against the TypeScript source, so they never see a stale build.
-const alias = {
-  '@unwind/core': fileURLToPath(new URL('./packages/core/src/index.ts', import.meta.url)),
+const resolve = {
+  alias: {
+    '@unwind/core': fileURLToPath(new URL('./packages/core/src/index.ts', import.meta.url)),
+  },
 };
+const globalSetup = ['test/support/global-setup.ts'];
 
 export default defineConfig({
   test: {
     projects: [
       {
-        resolve: { alias },
+        resolve,
         test: { name: 'unit', include: ['packages/*/src/**/*.test.ts'] },
       },
       {
-        resolve: { alias },
+        resolve,
         test: {
           name: 'integration',
           include: ['test/integration/**/*.test.ts'],
-          globalSetup: ['test/support/global-setup.ts'],
+          globalSetup,
           testTimeout: 30_000,
+          hookTimeout: 60_000,
+        },
+      },
+      {
+        resolve,
+        test: {
+          name: 'property',
+          include: ['test/property/**/*.test.ts'],
+          globalSetup,
+          testTimeout: 180_000,
+          hookTimeout: 60_000,
+        },
+      },
+      {
+        // Only runs through `npm run measure`. It prints the numbers for docs/results.md.
+        resolve,
+        test: {
+          name: 'measure',
+          include: ['test/property/**/*.measure.ts'],
+          globalSetup,
+          testTimeout: 1_800_000,
           hookTimeout: 60_000,
         },
       },
