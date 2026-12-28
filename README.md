@@ -178,3 +178,7 @@ Random histories check that an undo gives the same data as if the mistake had ne
 On Windows, if every test file fails with `Cannot read properties of undefined (reading 'config')`,
 the working directory was passed with a lowercase drive letter (`e:\`). Vitest then loads itself
 twice. Run the tests from a PowerShell terminal, which corrects the letter.
+
+## Licence
+
+[MIT](LICENSE)
