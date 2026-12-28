@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 import { userInfo } from 'node:os';
 import { askAt } from './ask.js';
 import type { Io } from './command.js';

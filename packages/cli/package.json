@@ -4,9 +4,10 @@
   "private": true,
   "type": "module",
   "bin": {
-    "unwind": "dist/bin.js"
+    "unwind": "bin/unwind.js"
   },
   "files": [
+    "bin",
     "dist"
   ],
   "scripts": {
