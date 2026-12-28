@@ -2,7 +2,7 @@
 
 An undo tool for one past action in a PostgreSQL database.
 
-**Status: early development.** The repository skeleton is in place. Nothing can be undone yet.
+**Status: early development.** Changes to tracked tables are recorded. Nothing can be undone yet.
 
 ## Development
 
