@@ -1,0 +1,23 @@
+# Unwind
+
+An undo tool for one past action in a PostgreSQL database.
+
+**Status: early development.** The repository skeleton is in place. Nothing can be undone yet.
+
+## Development
+
+You need Node 20.19 or newer, and Docker.
+
+```
+npm install
+npm test
+```
+
+`npm test` starts a temporary PostgreSQL 16 container and removes it afterwards.
+`npm run test:unit` runs only the tests that don't need Docker.
+
+Design decisions are recorded in [docs/decisions.md](docs/decisions.md).
+
+On Windows, if every test file fails with `Cannot read properties of undefined (reading 'config')`,
+the working directory was passed with a lowercase drive letter (`e:\`). Vitest then loads itself
+twice. Run the tests from a PowerShell terminal, which corrects the letter.
