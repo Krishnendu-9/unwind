@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { classify, type Classified, type Draft } from './classify.js';
-import { probesFor, settle } from './conflicts.js';
+import { classify, type Classified, type Draft, type DraftNote } from './classify.js';
+import { arrange, probesFor, settle, type Ordered, type Settled } from './conflicts.js';
 import { classifyCopies } from './copies.js';
 import { foldChanges, netChangedColumns, type FoldedRow } from './fold.js';
 import type {
@@ -34,11 +34,56 @@ export function neededProbes(history: History): Probe[] {
  * snapshot, changes nothing, and always gives the same plan for the same snapshot.
  */
 export function planUndo(snapshot: Snapshot): Plan {
+  if (snapshot.undone.chain.length > 0) {
+    return alreadyUndone(snapshot);
+  }
+  const { rows, classified, settled, copyAsks, copyNotes } = decide(snapshot);
+  const writes = settled.ordered.map(toWriteItem);
+  const { asks, groups } = groupQuestions(
+    [...classified.drafts.filter(({ ask }) => ask !== null), ...copyAsks],
+    snapshot,
+  );
+  const notes = [...classified.notes, ...copyNotes].map((note) => ({
+    kind: 'note' as const,
+    id: itemId('note', note.table, note.pk, note.column),
+    ...note,
+  }));
+  return assemble(snapshot, {
+    items: [...writes, ...asks, ...notes],
+    groups,
+    warnings: findWarnings(snapshot, rows, classified, [...writes, ...asks]),
+    kept: findKeptChanges(rows, snapshot),
+    deferConstraints: settled.deferConstraints,
+  });
+}
+
+/** The writes to carry out once a person has decided which questions to restore. */
+export function writesToApply(
+  snapshot: Snapshot,
+  restoredAsks: ReadonlySet<string>,
+): Pick<Plan, 'deferConstraints'> & { writes: WriteItem[] } {
+  const { classified, copyAsks } = decide(snapshot);
+  const drafts = [...classified.drafts, ...copyAsks];
+  const chosen = drafts.filter(
+    ({ ask, table, pk, column }) => !ask || restoredAsks.has(itemId('ask', table, pk, column)),
+  );
+  const { ordered, deferConstraints } = arrange(chosen, classified.drafts, snapshot);
+  return { writes: ordered.map(toWriteItem), deferConstraints };
+}
+
+interface Decided {
+  rows: FoldedRow[];
+  classified: Classified;
+  settled: Settled;
+  copyAsks: Draft[];
+  copyNotes: DraftNote[];
+}
+
+function decide(snapshot: Snapshot): Decided {
   const rows = foldChanges(snapshot.changes);
   const classified = classify(rows, snapshot);
-  const { ordered, deferConstraints } = settle(classified.drafts, snapshot);
-
-  // A cell the action changed itself has already been decided above.
+  const settled = settle(classified.drafts, snapshot);
+  // A cell the action changed itself has already been decided.
   const decided = new Set(
     classified.drafts.map(({ table, pk, column }) => cellKey(table, pk, column ?? '')),
   );
@@ -46,41 +91,86 @@ export function planUndo(snapshot: Snapshot): Plan {
   const copyAsks = copies.drafts.filter(
     ({ table, pk, column }) => !decided.has(cellKey(table, pk, column ?? '')),
   );
+  return { rows, classified, settled, copyAsks, copyNotes: copies.notes };
+}
 
-  const writes = ordered.flatMap((draft) => (draft.write ? [toWriteItem(draft)] : []));
-  const { asks, groups } = groupQuestions(
-    [...classified.drafts.filter(({ ask }) => ask !== null), ...copyAsks],
-    snapshot,
-  );
-  const notes = [...classified.notes, ...copies.notes].map((note) => ({
-    kind: 'note' as const,
-    id: itemId('note', note.table, note.pk, note.column),
-    ...note,
-  }));
-  const items: PlanItem[] = [...writes, ...asks, ...notes];
-  const warnings = findWarnings(snapshot, rows, classified, items);
-  const { id, label, actor, at } = snapshot.action;
+function assemble(
+  { action }: Snapshot,
+  parts: Pick<Plan, 'items' | 'groups' | 'warnings' | 'kept' | 'deferConstraints'>,
+): Plan {
+  const { items, warnings, deferConstraints } = parts;
+  const { id, label, actor, at } = action;
+  const countOf = (matches: (kind: string) => boolean): number =>
+    items.filter(({ kind }) => matches(kind)).length;
   return {
     action: { id, label, actor, at },
-    items,
-    groups,
-    warnings,
-    kept: findKeptChanges(rows, snapshot),
-    deferConstraints,
+    ...parts,
     fingerprint: fingerprint(id, items, warnings, deferConstraints),
-    summary: { writes: writes.length, asks: asks.length, notes: notes.length },
+    summary: {
+      writes: countOf((kind) => kind !== 'ask' && kind !== 'note'),
+      asks: countOf((kind) => kind === 'ask'),
+      notes: countOf((kind) => kind === 'note'),
+    },
   };
+}
+
+function alreadyUndone(snapshot: Snapshot): Plan {
+  const { chain } = snapshot.undone;
+  const [first = 0] = chain;
+  const last = chain.at(-1) ?? first;
+  // Each undo in the chain reverses the one before it, so the action is in effect after an even
+  // number of them.
+  const inEffect = chain.length % 2 === 0;
+  const warnings: Warning[] = [
+    {
+      kind: 'already_undone',
+      message: inEffect
+        ? `This action was undone by action ${first} and then brought back. To undo it again, undo action ${last}.`
+        : `This action was already undone by action ${last}. To bring it back, undo action ${last}.`,
+    },
+  ];
+  const late = inEffect ? [] : findLateCopies(snapshot);
+  const [copy] = late;
+  if (copy) {
+    const keys = late.map(({ pk }) => pk).slice(0, 5);
+    warnings.push({
+      kind: 'late_copies',
+      message: `${count(late.length, copy.table)} saved around the time of the undo still hold the wrong ${plain(copy.column)}: ${keys.join(', ')}${late.length > keys.length ? ' and more' : ''}. Correct them by hand.`,
+    });
+  }
+  return assemble(snapshot, { items: [], groups: [], warnings, kept: [], deferConstraints: false });
+}
+
+export interface LateCopy {
+  table: string;
+  pk: JsonText;
+  column: string;
+}
+
+/**
+ * Copies of the wrong value that the undo never saw. An app can read the wrong price before the
+ * undo and save its order after it. No lock can prevent that.
+ */
+export function findLateCopies(snapshot: Snapshot): LateCopy[] {
+  const planned = new Set(snapshot.undone.plannedItems);
+  return classifyCopies(foldChanges(snapshot.changes), snapshot).drafts.flatMap(
+    ({ ask, table, pk, column = '' }) =>
+      ask === 'copied_value' && !planned.has(itemId('ask', table, pk, column))
+        ? [{ table, pk, column }]
+        : [],
+  );
 }
 
 function itemId(prefix: string, table: string, pk: JsonText, column?: string): string {
   return `${prefix} ${rowKey(table, pk)}${column === undefined ? '' : ` ${column}`}`;
 }
 
-function toWriteItem({ write, table, pk, column }: Draft): WriteItem {
+function toWriteItem({ draft, step }: Ordered): WriteItem {
+  const { write, table, pk, column } = draft;
   if (!write) {
     throw new Error(`Nothing to write for ${rowKey(table, pk)}`);
   }
-  return { id: itemId('write', table, pk, column), ...write };
+  return { id: itemId('write', table, pk, column), step, ...write };
 }
 
 /** Puts questions that a person would answer the same way into one group. */

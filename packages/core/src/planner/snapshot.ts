@@ -21,6 +21,15 @@ export interface History {
   tables: Readonly<Record<string, TableFacts>>;
   rules: readonly Rule[];
   events: readonly UncoveredEvent[];
+  undone: UndoHistory;
+}
+
+/** What earlier undos did to the action. */
+export interface UndoHistory {
+  /** The action's undo, the undo of that undo, and so on. Empty if it was never undone. */
+  chain: readonly number[];
+  /** Ids of the items in the plan that was carried out. */
+  plannedItems: readonly string[];
 }
 
 export interface ActionInfo {
@@ -72,13 +81,20 @@ export interface TableFacts {
   /** Set if the table no longer matches what was stored when it was last tracked. */
   drift: string | null;
   pk: readonly string[];
-  columns: readonly { name: string; generated: boolean }[];
+  columns: readonly ColumnFacts[];
   uniques: readonly { columns: readonly string[]; nullsEqual: boolean }[];
   /** Unique indexes on expressions or part of the table, and exclusion constraints. */
   uncheckedIndexes: readonly string[];
   foreignKeys: readonly ForeignKey[];
   /** The app's own triggers. */
   triggers: readonly { name: string; events: readonly ('I' | 'U' | 'D')[] }[];
+}
+
+export interface ColumnFacts {
+  name: string;
+  generated: boolean;
+  /** GENERATED ALWAYS AS IDENTITY. PostgreSQL never lets an update choose its value. */
+  fixed: boolean;
 }
 
 export interface ForeignKey {

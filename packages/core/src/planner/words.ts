@@ -139,6 +139,12 @@ export const QUESTIONS: Record<AskReason, QuestionWords> = {
     keep: 'Keep it',
     restore: 'Remove it',
   },
+  needs_other_answer: {
+    title: (rows) => `${rows} can only be put back together with another row you are asked about`,
+    explanation: 'Choose to restore both, or neither.',
+    keep: 'Leave it as it is',
+    restore: 'Put it back',
+  },
   schema_changed: {
     title: (rows, column) =>
       `${rows}: the table was altered after the action${column ? ` (${column})` : ''}`,

@@ -27,6 +27,7 @@ function table(name: string, columns: string[], facts: Partial<TableFacts> = {})
     columns: ['id', ...columns].map((column) => ({
       name: column,
       generated: column === 'search_text',
+      fixed: false,
     })),
     uniques: [],
     uncheckedIndexes: [],
@@ -171,6 +172,7 @@ export function snapshot(input: SnapshotInput): Snapshot {
     copies: [],
     rules: RULES,
     events: [],
+    undone: { chain: [], plannedItems: [] },
     ...input,
     tables: Object.fromEntries(tables.map((facts) => [facts.name, facts])),
     currentRows: Object.fromEntries(rows),

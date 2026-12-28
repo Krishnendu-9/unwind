@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AskItem, Plan } from './plan-types.js';
-import { planUndo } from './plan.js';
+import { InvalidAnswersError } from './conflicts.js';
+import { planUndo, writesToApply } from './plan.js';
 import {
   action,
   change,
@@ -48,6 +49,7 @@ describe('a plain value was changed', () => {
     expect(plan.items).toEqual([
       {
         id: 'write public.products {"id": 1} price',
+        step: 0,
         kind: 'restore_value',
         table: 'public.products',
         pk: pk(1),
@@ -387,13 +389,13 @@ describe('rows that point at each other', () => {
     teams: {
       ...TABLES.products,
       name: 'public.teams',
-      columns: ['id', 'leader_id'].map((name) => ({ name, generated: false })),
+      columns: ['id', 'leader_id'].map((name) => ({ name, generated: false, fixed: false })),
       foreignKeys: [foreignKey('leader_id', 'people', { deferrable })],
     },
     people: {
       ...TABLES.products,
       name: 'public.people',
-      columns: ['id', 'team_id'].map((name) => ({ name, generated: false })),
+      columns: ['id', 'team_id'].map((name) => ({ name, generated: false, fixed: false })),
       foreignKeys: [foreignKey('team_id', 'teams')],
     },
   });
@@ -673,4 +675,58 @@ describe('fingerprint', () => {
     });
     expect(planUndo(input).summary.writes).toBe(20_000);
   }, 20_000);
+});
+
+describe('a row that depends on a question', () => {
+  const customer = { id: '1', email: '"asha@x.test"', welcome_sent_at: 'null' };
+  const order = { id: '7', customer_id: '1', product_id: '1', unit_price: '10' };
+  const input: SnapshotInput = {
+    changes: [change(1, 'customers', customer, null), change(2, 'orders', order, null)],
+    laterChanges: [
+      later(3, 2, 'customers', 1, { op: 'I' }),
+      later(4, 2, 'customers', 1, { op: 'D' }),
+    ],
+    found: { 'products(id)': [pk(1)] },
+  };
+  const customerAsk = 'ask public.customers {"id": 1}';
+  const orderAsk = 'ask public.orders {"id": 7}';
+
+  it('is asked about too, and can still be restored', () => {
+    const plan = planFor(input);
+    expect(outline(plan)).toEqual([
+      'ask recreated_later customers 1',
+      'ask needs_other_answer orders 7',
+    ]);
+    expect(asks(plan).every(({ write }) => write !== null)).toBe(true);
+  });
+
+  it('is restored after the row it needs', () => {
+    const { writes } = writesToApply(snapshot(input), new Set([orderAsk, customerAsk]));
+    expect(writes.map(({ kind, table, step }) => [kind, table, step])).toEqual([
+      ['reinsert_row', 'public.customers', 0],
+      ['reinsert_row', 'public.orders', 1],
+    ]);
+  });
+
+  it('cannot be restored alone', () => {
+    expect(() => writesToApply(snapshot(input), new Set([orderAsk]))).toThrow(InvalidAnswersError);
+    expect(writesToApply(snapshot(input), new Set([customerAsk])).writes).toHaveLength(1);
+  });
+});
+
+describe('an action that was already undone', () => {
+  it.each([
+    [[5], 'already undone by action 5'],
+    [[5, 6], 'To undo it again, undo action 6'],
+    [[5, 6, 7], 'already undone by action 7'],
+  ])('after undos %j says what to do', (chain, message) => {
+    const plan = planFor({
+      changes: [priceMistake],
+      rows: { products: [shoe] },
+      undone: { chain, plannedItems: [] },
+    });
+    expect(plan.items).toEqual([]);
+    expect(plan.warnings).toHaveLength(1);
+    expect(plan.warnings[0]?.message).toContain(message);
+  });
 });

@@ -32,4 +32,12 @@ What Unwind cannot see or does not support. This list grows as each part is buil
 - Copies that no rule describes. The preview names the changed columns that no rule mentions.
 - Copies whose own primary key was changed afterwards.
 - Values worked out by a formula, such as a total, unless a rule covers them.
-- Whether an expression index, a partial unique index, an exclusion constraint or a check constraint would refuse an old value. The first three are named in the preview. If any constraint is broken, the undo is meant to stop without changing anything.
+- Whether an expression index, a partial unique index, an exclusion constraint or a check constraint would refuse an old value. The first three are named in the preview. If any constraint is broken, the undo stops without changing anything.
+
+## While an undo runs
+
+- An app that read a wrong value before the undo can still save it afterwards. Preview the same action again to list such copies.
+- App triggers run. If one changes a value that the undo wrote, the undo stops and changes nothing. If one changes other tracked rows, the undo reports it.
+- The rows involved are locked until the undo finishes, so the app may have to wait.
+- `json` columns get back the same data, but not the same spacing or key order. `jsonb` columns aren't affected.
+- PostgreSQL never lets an update choose the value of a `GENERATED ALWAYS AS IDENTITY` column, so a changed key of that kind can't be restored.

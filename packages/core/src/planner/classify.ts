@@ -155,6 +155,9 @@ function classifyUpdate(context: RowContext, before: Cells, after: Cells): void 
         from: now,
         to,
       };
+      if (known.fixed) {
+        draft.write = null;
+      }
       draft.ask = isKeyColumn(history, facts, column)
         ? 'key_changed'
         : context.outdated

@@ -15,6 +15,7 @@ import {
   type Snapshot,
   type TableFacts,
   type UncoveredEvent,
+  type UndoHistory,
   type WrittenCopy,
 } from './planner/snapshot.js';
 import { toJsonObject, type Cells, type JsonText } from './planner/values.js';
@@ -72,6 +73,7 @@ export async function loadSnapshot(tx: PoolClient, actionId: number): Promise<Sn
     tables,
     rules,
     events: await loadEvents(tx, actionId, [...involved]),
+    undone: await loadUndoHistory(tx, actionId),
   };
   return { ...history, matches: await lookUp(tx, neededProbes(history), tables) };
 }
@@ -166,8 +168,26 @@ async function loadEvents(
   return rows;
 }
 
+async function loadUndoHistory(tx: PoolClient, actionId: number): Promise<UndoHistory> {
+  const { rows } = await tx.query<{ chain: number[]; items: string[] }>(
+    `with recursive chain (id, n) as (
+       select undo_action_id, 1 from unwind.undo_run
+       where target_action_id = $1 and status = 'applied'
+       union all
+       select r.undo_action_id, c.n + 1 from chain c
+       join unwind.undo_run r on r.target_action_id = c.id and r.status = 'applied'
+     )
+     select (select coalesce(jsonb_agg(id order by n), '[]') from chain) as chain,
+            (select coalesce(jsonb_agg(item -> 'id'), '[]')
+             from unwind.undo_run r cross join jsonb_array_elements(r.plan -> 'items') item
+             where r.target_action_id = $1 and r.status = 'applied') as items`,
+    [actionId],
+  );
+  return { chain: rows[0]?.chain ?? [], plannedItems: rows[0]?.items ?? [] };
+}
+
 /** Reads current rows and remembers them by `rowKey`. */
-class RowStore {
+export class RowStore {
   readonly found: Record<string, Cells> = {};
   readonly #tx: PoolClient;
   readonly #tables: Readonly<Record<string, TableFacts>>;
@@ -184,7 +204,7 @@ class RowStore {
         continue;
       }
       const { rows } = await this.#tx.query<{ pk: JsonText; cells: Cells }>(
-        `select wanted.pk, unwind.cells(to_jsonb("unwind row")) as cells
+        `select wanted.pk, unwind.cells(to_jsonb("unwind row".*)) as cells
          from unnest($1::text[]) wanted (pk)
          cross join lateral jsonb_populate_record(null::${table}, wanted.pk::jsonb) "unwind key"
          join ${table} "unwind row" on ${sameColumns(facts.pk, false)}`,
@@ -198,7 +218,7 @@ class RowStore {
 }
 
 /** Compares columns of "unwind row" and "unwind key". Table names from the catalog are quoted. */
-function sameColumns(columns: readonly string[], nullsEqual: boolean): string {
+export function sameColumns(columns: readonly string[], nullsEqual: boolean): string {
   const operator = nullsEqual ? 'is not distinct from' : '=';
   return columns
     .map((column) => {
@@ -229,7 +249,7 @@ async function lookUp(
     const { table, nullsEqual } = first;
     const { rows } = await tx.query<{ n: number; pk: JsonText }>(
       `select wanted.n::int as n, coalesce((
-         select jsonb_object_agg(name, to_jsonb("unwind row") -> name) from unnest($2::text[]) name
+         select jsonb_object_agg(name, to_jsonb("unwind row".*) -> name) from unnest($2::text[]) name
        ), '{}')::text as pk
        from unnest($1::text[]) with ordinality wanted (cells, n)
        cross join lateral jsonb_populate_record(null::${table}, wanted.cells::jsonb) "unwind key"

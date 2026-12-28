@@ -1,7 +1,7 @@
-import { ActionNotFoundError, addRule, plan, renderPlan, runAction, track } from '@unwind/core';
-import type { Plan } from '@unwind/core';
+import { ActionNotFoundError, addRule, plan, renderPlan, track } from '@unwind/core';
 import pg from 'pg';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { act as runSql, outline, placeOrder } from '../support/actions.js';
 import type { TestDatabase } from '../support/database.js';
 import { createDemoShop } from '../support/demo.js';
 
@@ -23,21 +23,8 @@ afterEach(async () => {
   await shop.drop();
 });
 
-/** Runs SQL as one action and returns the action's id. */
-async function act(actor: string, label: string, sql: string): Promise<number> {
-  return runAction(pool, { label, actor }, async (tx) => {
-    await tx.query(sql);
-    const { rows } = await tx.query<{ id: string }>(
-      'select id from unwind.action where txid = pg_current_xact_id()',
-    );
-    return Number(rows[0]?.id);
-  });
-}
-
-const placeOrder = (customer: number, product: number): string => `
-  insert into orders (customer_id, product_id, unit_price)
-  select ${customer}, id, price from products where id = ${product};
-  update products set stock = stock - 1 where id = ${product};`;
+const act = (actor: string, label: string, sql: string): Promise<number> =>
+  runSql(pool, actor, label, sql);
 
 /** Runs `fn` on new connections that start with the given server settings. */
 async function withSettings<T>(options: string, fn: (pool: pg.Pool) => Promise<T>): Promise<T> {
@@ -47,14 +34,6 @@ async function withSettings<T>(options: string, fn: (pool: pg.Pool) => Promise<T
   } finally {
     await other.end();
   }
-}
-
-function outline({ items }: Plan): string[] {
-  return items.map((item) => {
-    const what = 'reason' in item ? `${item.kind} ${item.reason}` : item.kind;
-    const column = 'column' in item ? ` ${item.column}` : '';
-    return `${what} ${item.table.replace('public.', '')} ${item.pk}${column}`;
-  });
 }
 
 /** Replaces the times in a preview, which differ on every run. */
