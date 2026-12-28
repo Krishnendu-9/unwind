@@ -73,7 +73,8 @@ leaves **6,511**, of which 6,511 are different from each other.
   a price worked out from the wrong one, so Unwind asks.
 - **A question isn't a right answer.** "Keep" leaves the wrong value in place until a person decides.
 - **No hidden errors in a random test isn't a proof.** It covers these operations, in histories of up
-  to 16 actions, one at a time. Actions at the same moment aren't covered.
+  to 16 actions, one at a time. Actions at the same moment have their own
+  tests, in `test/concurrency`.
 - **The rules were right.** Without the rule that orders copy the price, Unwind wouldn't have asked
   about orders.
 - **Nobody typed in a counted total.** The stock rule assumes that changes add or subtract. If someone

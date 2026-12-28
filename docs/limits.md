@@ -40,6 +40,10 @@ What Unwind cannot see or does not support. This list grows as each part is buil
 
 - An app that read a wrong value before the undo can still save it afterwards. Preview the same action again to list such copies.
 - App triggers run. If one changes a value that the undo wrote, the undo stops and changes nothing. If one changes other tracked rows, the undo reports it.
-- The rows involved are locked until the undo finishes, so the app may have to wait.
+- The rows involved are locked until the undo finishes, so the app may have to wait. For a large undo that can be several seconds.
+- If the rows stay busy for 5 seconds, the undo gives up without changing anything. The time can be changed.
+- In a busy shop, each new order with the wrong price makes the preview out of date, because it's one more thing to decide. The undo then needs a new preview.
+- If three or more transactions wait for each other in a circle, PostgreSQL could still cancel the app's work instead of the undo. We expect this to be very rare.
+- App transactions that run at `repeatable read` or `serializable` can fail with a serialization error if the undo changes their rows. That is normal at those levels, and the app should retry.
 - `json` columns get back the same data, but not the same spacing or key order. `jsonb` columns aren't affected.
 - PostgreSQL never lets an update choose the value of a `GENERATED ALWAYS AS IDENTITY` column, so a changed key of that kind can't be restored.
