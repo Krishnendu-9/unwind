@@ -1,0 +1,46 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`plan > previews the wrong-price story, and changes nothing 1`] = `
+"Undo preview for action 2: Change price of shoes
+Made by rahul, <time>. Nothing has been changed yet.
+
+✅ 2 products: price goes back to the old value
+✅ 3 products: stock is corrected by the difference, and later changes are kept
+✅ 2 products: description keeps the later change by priya
+⚠️  [q1] 1 product: price was set again later by priya
+     The later change was made while the value was wrong, so it may be deliberate or may be based on the mistake.
+     - id 2: now 25.00, was 20.00 (priya, <time>)
+     keep = Keep the later value (default); restore = Put back the value from before the mistake
+⚠️  [q2] 2 orders copied the wrong value into unit price
+     These were saved after the mistake and still hold the wrong value.
+     - id 1: now 100.00, was 10.00
+     - id 2: now 100.00, was 10.00
+     keep = Leave them as they are (default); restore = Change them to the value from before the mistake
+ℹ️  products.stock also changed later. This assumes those changes added or subtracted. If someone typed in a counted total, check the result.
+"
+`;
+
+exports[`plan > previews the wrong-price story, and changes nothing 2`] = `
+"Undo preview for action 2: Change price of shoes
+Made by rahul, <time>. Nothing has been changed yet.
+
+✅ 2 products: price goes back to the old value
+     id 1: now 100.00, was 10.00
+     id 3: now 300.00, was 30.00
+✅ 3 products: stock is corrected by the difference, and later changes are kept
+     id 1: now 58, would become 98
+     id 2: now 60, would become 100
+     id 3: now 60, would become 100
+✅ 2 products: description keeps the later change by priya
+⚠️  [q1] 1 product: price was set again later by priya
+     The later change was made while the value was wrong, so it may be deliberate or may be based on the mistake.
+     - id 2: now 25.00, was 20.00 (priya, <time>)
+     keep = Keep the later value (default); restore = Put back the value from before the mistake
+⚠️  [q2] 2 orders copied the wrong value into unit price
+     These were saved after the mistake and still hold the wrong value.
+     - id 1: now 100.00, was 10.00
+     - id 2: now 100.00, was 10.00
+     keep = Leave them as they are (default); restore = Change them to the value from before the mistake
+ℹ️  products.stock also changed later. This assumes those changes added or subtracted. If someone typed in a counted total, check the result.
+"
+`;
