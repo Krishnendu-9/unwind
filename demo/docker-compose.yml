@@ -1,0 +1,23 @@
+name: unwind
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: unwind
+      POSTGRES_USER: unwind
+      # Local development only. The port below is reachable from this machine alone.
+      POSTGRES_PASSWORD: unwind_local_dev
+    ports:
+      - '127.0.0.1:54316:5432'
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      # -h forces TCP, so the temporary server used during first start doesn't count as ready.
+      test: ['CMD', 'pg_isready', '-h', '127.0.0.1', '-U', 'unwind', '-d', 'unwind']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  postgres-data:
