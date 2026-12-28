@@ -32,5 +32,7 @@ jobs:
       - run: npm run format:check
       - run: npm run typecheck
       - run: npm run build
+      # The tests run the source, so this checks that the built program starts.
+      - run: npx unwind --help
       # Testcontainers uses the Docker engine that is already on the runner.
       - run: npm test

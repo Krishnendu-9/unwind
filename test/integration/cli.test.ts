@@ -1,0 +1,376 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type pg from 'pg';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { run } from '../../packages/cli/src/run.js';
+import { act as runSql, placeOrder } from '../support/actions.js';
+import { createTestDatabase, type TestDatabase } from '../support/database.js';
+import { createDemoShop } from '../support/demo.js';
+
+let shop: TestDatabase;
+let pool: pg.Pool;
+let folder: string;
+
+beforeEach(async () => {
+  shop = await createDemoShop();
+  pool = shop.pool;
+  folder = await mkdtemp(join(tmpdir(), 'unwind-test-'));
+  await pool.query(`
+    insert into products (name, category, price, stock) values
+      ('Red shoe', 'shoes', 10, 100), ('Blue shoe', 'shoes', 20, 100);
+    insert into customers (email) values ('asha@example.test'), ('ben@example.test')`);
+});
+
+afterEach(async () => {
+  await rm(folder, { recursive: true });
+  await shop.drop();
+});
+
+interface Outcome {
+  code: number;
+  out: string;
+  err: string;
+  asked: string[];
+}
+
+/** Runs the tool. With `replies` it acts as if a person sat at a terminal. */
+async function unwind(args: string[], replies?: string[], url = shop.url): Promise<Outcome> {
+  const outcome: Outcome = { code: -1, out: '', err: '', asked: [] };
+  const left = [...(replies ?? [])];
+  outcome.code = await run(args, {
+    env: { DATABASE_URL: url },
+    user: 'tester',
+    out: (text) => (outcome.out += text),
+    err: (text) => (outcome.err += text),
+    ...(replies && {
+      ask: (question: string) => {
+        outcome.asked.push(question);
+        const reply = left.shift();
+        return reply === undefined
+          ? Promise.reject(new Error(`Unexpected question: ${question}`))
+          : Promise.resolve(reply);
+      },
+    }),
+  });
+  return outcome;
+}
+
+const act = (actor: string, label: string, sql: string): Promise<number> =>
+  runSql(pool, actor, label, sql);
+
+async function column<T>(sql: string): Promise<T[]> {
+  const { rows } = await pool.query<[T]>({ text: sql, rowMode: 'array' });
+  return rows.map(([value]) => value);
+}
+
+const prices = (): Promise<number[]> => column('select price::float8 from products order by id');
+
+/** Rahul sets a wrong price, and an order copies it. */
+async function wrongPrice(): Promise<string> {
+  const id = await act('rahul', 'Wrong price', 'update products set price = 99');
+  await act('shop', 'Order', placeOrder(1, 1));
+  return String(id);
+}
+
+describe('init, track and untrack', () => {
+  it('sets up an empty database, and can run again', async () => {
+    const empty = await createTestDatabase();
+    try {
+      await empty.pool.query('create table a (id int primary key); create table b (body text)');
+      const missing = await unwind(['log'], undefined, empty.url);
+      expect(missing).toMatchObject({ code: 5, out: '' });
+      expect(missing.err).toContain('unwind init');
+
+      expect(await unwind(['init'], undefined, empty.url)).toMatchObject({ code: 0, err: '' });
+      const again = await unwind(['init'], undefined, empty.url);
+      expect(again).toMatchObject({ code: 0 });
+      expect(again.out).toContain('already up to date');
+
+      // One table that can't be tracked doesn't stop the others.
+      const tracked = await unwind(['track', 'b', 'a'], undefined, empty.url);
+      expect(tracked.code).toBe(5);
+      expect(tracked.out).toContain('Tracking a');
+      expect(tracked.err).toContain('it has no primary key');
+
+      expect(await unwind(['untrack', 'a'], undefined, empty.url)).toMatchObject({ code: 0 });
+      const { rows } = await empty.pool.query('select from unwind.tracked_table');
+      expect(rows).toHaveLength(0);
+    } finally {
+      await empty.drop();
+    }
+  });
+
+  it('can allow TRUNCATE', async () => {
+    expect((await unwind(['track', 'orders', '--allow-truncate'])).code).toBe(0);
+    await pool.query('truncate orders');
+  });
+});
+
+describe('log and show', () => {
+  it('lists actions and shows one', async () => {
+    const id = await wrongPrice();
+    const all = await unwind(['log']);
+    expect(all.code).toBe(0);
+    expect(all.out).toContain('Wrong price\n    2 products changed');
+    const some = await unwind(['log', '--since', '3h', '--actor', 'rahul', '--limit', '5']);
+    expect(some.out).toContain('Wrong price');
+    expect(some.out).not.toContain('Order');
+
+    const shown = await unwind(['show', id]);
+    expect(shown.code).toBe(0);
+    expect(shown.out).toContain('- id 1: price 10.00 → 99.00');
+    expect(await unwind(['show', '999'])).toMatchObject({
+      code: 5,
+      err: 'There is no action 999\n',
+    });
+  });
+});
+
+describe('plan', () => {
+  it('exits 0 if there is nothing to ask, and 3 if there is', async () => {
+    const clean = await act('rahul', 'Rename', "update products set name = 'X' where id = 1");
+    const plain = await unwind(['plan', String(clean)]);
+    expect(plain.code).toBe(0);
+    expect(plain.out).toContain('Undo preview');
+
+    const asks = await unwind(['plan', await wrongPrice()]);
+    expect(asks.code).toBe(3);
+    expect(asks.out).toContain('copied the wrong value');
+    expect(await prices()).toEqual([99, 99]);
+  });
+
+  it('prints only JSON with --json', async () => {
+    const { code, out } = await unwind(['plan', await wrongPrice(), '--json']);
+    expect(code).toBe(3);
+    expect(JSON.parse(out)).toMatchObject({ summary: { asks: 1 }, action: { actor: 'rahul' } });
+  });
+
+  it('never replaces an answers file', async () => {
+    const file = join(folder, 'undo.json');
+    await writeFile(file, 'mine');
+    const { code, err } = await unwind(['plan', await wrongPrice(), '--save', file]);
+    expect(code).toBe(5);
+    expect(err).toContain('already exists');
+    expect(await readFile(file, 'utf8')).toBe('mine');
+  });
+});
+
+describe('apply', () => {
+  it('needs --yes without a terminal, and then undoes a clean action', async () => {
+    const id = String(await act('rahul', 'Rename', "update products set name = 'X' where id = 1"));
+    const refused = await unwind(['apply', id]);
+    expect(refused.code).toBe(2);
+    expect(refused.err).toContain('--yes');
+    expect(await column('select name from products where id = 1')).toEqual(['X']);
+
+    const done = await unwind(['apply', id, '--yes']);
+    expect(done).toMatchObject({ code: 0, err: '' });
+    expect(done.out).toContain('was undone');
+    expect(await column('select name from products where id = 1')).toEqual(['Red shoe']);
+    expect(await column('select requested_by from unwind.undo_run')).toEqual(['tester']);
+
+    const again = await unwind(['apply', id, '--yes']);
+    expect(again.code).toBe(5);
+    expect(again.out).toContain('already undone');
+  });
+
+  it('exits 3 if a question is open and nobody can be asked, even with --yes', async () => {
+    const id = await wrongPrice();
+    const result = await unwind(['apply', id, '--yes']);
+    expect(result.code).toBe(3);
+    expect(result.err).toContain('--save');
+    expect(await prices()).toEqual([99, 99]);
+  });
+
+  it('works with a saved preview and its answers', async () => {
+    const id = await wrongPrice();
+    const file = join(folder, 'undo.json');
+    expect((await unwind(['plan', id, '--save', file])).code).toBe(3);
+
+    // Nobody has answered yet.
+    const open = await unwind(['apply', id, '--answers', file, '--yes']);
+    expect(open.code).toBe(3);
+    expect(open.err).toContain('copied the wrong value');
+
+    const saved = JSON.parse(await readFile(file, 'utf8')) as { answers: Record<string, unknown> };
+    expect(saved.answers).toEqual({ q1: null });
+    saved.answers.q1 = 'restore';
+    await writeFile(file, JSON.stringify(saved));
+    const done = await unwind(['apply', id, '--answers', file, '--yes', '--actor', 'priya']);
+    expect(done).toMatchObject({ code: 0, err: '' });
+    expect(await prices()).toEqual([10, 20]);
+    expect(await column('select unit_price::float8 from orders')).toEqual([10]);
+    expect(await column('select requested_by from unwind.undo_run')).toEqual(['priya']);
+  });
+
+  it('accepts answers for single rows instead of the whole question', async () => {
+    const id = await wrongPrice();
+    await act('shop', 'Order', placeOrder(1, 2));
+    const file = join(folder, 'undo.json');
+    await unwind(['plan', id, '--save', file]);
+    const saved = JSON.parse(await readFile(file, 'utf8')) as {
+      questions: { rows: string[] }[];
+      answers: Record<string, unknown>;
+    };
+    const [first = '', second = ''] = saved.questions[0]?.rows ?? [];
+    saved.answers[first] = 'restore';
+    await writeFile(file, JSON.stringify(saved));
+    expect((await unwind(['apply', id, '--answers', file, '--yes'])).code).toBe(3);
+    saved.answers[second] = 'keep';
+    await writeFile(file, JSON.stringify(saved));
+    expect((await unwind(['apply', id, '--answers', file, '--yes'])).code).toBe(0);
+    expect(await column('select unit_price::float8 from orders order by id')).toEqual([10, 99]);
+  });
+
+  it('exits 4 and changes nothing if the data changed after the saved preview', async () => {
+    const id = await wrongPrice();
+    const file = join(folder, 'undo.json');
+    await unwind(['plan', id, '--save', file]);
+    const saved = await readFile(file, 'utf8');
+    await writeFile(file, saved.replace('"q1": null', '"q1": "restore"'));
+    await act('priya', 'New price', 'update products set price = 12 where id = 1');
+    const result = await unwind(['apply', id, '--answers', file, '--yes']);
+    expect(result.code).toBe(4);
+    expect(result.out).toContain('changed after the preview');
+    expect(await prices()).toEqual([12, 99]);
+  });
+
+  it.each([
+    ['not JSON', 'nonsense'],
+    ['bare answers without their preview', '{"q1": "restore"}'],
+    ['another action', (saved: string) => saved.replace(/"action": \d+/, '"action": 1')],
+    ['an unknown answer', (saved: string) => saved.replace('"q1": null', '"q1": "maybe"')],
+    ['an unknown question', (saved: string) => saved.replace('null', '"keep", "q9": "keep"')],
+  ])('exits 2 for a wrong answers file: %s', async (_what, change) => {
+    const id = await wrongPrice();
+    const file = join(folder, 'undo.json');
+    await unwind(['plan', id, '--save', file]);
+    const saved = await readFile(file, 'utf8');
+    await writeFile(file, typeof change === 'string' ? change : change(saved));
+    expect((await unwind(['apply', id, '--answers', file, '--yes'])).code).toBe(2);
+    expect(await prices()).toEqual([99, 99]);
+  });
+
+  it('exits 2 if the answers file does not exist', async () => {
+    const id = await wrongPrice();
+    const result = await unwind(['apply', id, '--answers', join(folder, 'none.json'), '--yes']);
+    expect(result.code).toBe(2);
+  });
+
+  it('asks a person at a terminal, and repeats a question it cannot read', async () => {
+    const id = await wrongPrice();
+    const result = await unwind(['apply', id], ['what?', 'restore', 'y']);
+    expect(result).toMatchObject({ code: 0, err: '' });
+    expect(result.asked).toHaveLength(3);
+    expect(result.out).toContain('Undo preview');
+    expect(await column('select unit_price::float8 from orders')).toEqual([10]);
+  });
+
+  it('keeps the data if the person just presses Enter, and stops if they say no', async () => {
+    const id = await wrongPrice();
+    const no = await unwind(['apply', id], ['', '']);
+    expect(no.code).toBe(5);
+    expect(no.out + no.err).toContain('Nothing was changed');
+    expect(await prices()).toEqual([99, 99]);
+
+    expect((await unwind(['apply', id], ['', 'yes'])).code).toBe(0);
+    expect(await prices()).toEqual([10, 20]);
+    expect(await column('select unit_price::float8 from orders')).toEqual([99]);
+  });
+
+  it('exits 5 if the database refuses', async () => {
+    // Rows that are already there may keep their price, but it can't be written again.
+    await pool.query('alter table products add constraint cheap check (price < 5) not valid');
+    const id = String(await act('rahul', 'Free', 'update products set price = 0 where id = 1'));
+    const result = await unwind(['apply', id, '--yes']);
+    expect(result.code).toBe(5);
+    expect(result.out).toContain('Nothing was changed');
+  });
+});
+
+describe('rules', () => {
+  it('adds, lists, rejects and approves rules', async () => {
+    await pool.query('delete from unwind.rule');
+    for (const args of [
+      ['counter', 'products.stock', '--min', '0'],
+      ['copy', 'orders.unit_price=products.price', 'via', 'product_id'],
+      ['ignore', 'products.updated_at'],
+      ['external', 'customers.welcome_sent_at'],
+    ]) {
+      expect(await unwind(['rules', 'add', ...args])).toMatchObject({ code: 0, err: '' });
+    }
+    const listed = await unwind(['rules', 'list']);
+    expect(listed.code).toBe(0);
+    expect(listed.out).toContain('approved  counter public.products.stock, at least 0');
+    expect(listed.out).toContain(
+      'copy public.orders.unit_price=public.products.price via product_id=id',
+    );
+    const [id] = await column<string>("select id::text from unwind.rule where kind = 'counter'");
+    expect((await unwind(['rules', 'reject', id ?? ''])).code).toBe(0);
+    expect((await unwind(['rules', 'list'])).out).toContain('rejected  counter');
+    expect((await unwind(['rules', 'approve', id ?? ''])).code).toBe(0);
+    expect(await column('select distinct status from unwind.rule')).toEqual(['approved']);
+    expect(await column('select distinct approved_by from unwind.rule')).toEqual(['tester']);
+
+    const twice = await unwind(['rules', 'add', 'ignore', 'products.updated_at']);
+    expect(twice).toMatchObject({ code: 5, err: 'There is already a rule like this.\n' });
+    expect((await unwind(['rules', 'add', 'counter', 'products.name'])).code).toBe(5);
+  });
+});
+
+describe('doctor', () => {
+  it('exits 0 if all is well, and 5 if something is wrong', async () => {
+    const fine = await unwind(['doctor']);
+    expect(fine.code).toBe(0);
+    expect(fine.out).toContain('No problems found.');
+    await pool.query('drop event trigger unwind_on_alter');
+    await pool.query('alter table products disable trigger "00_unwind_capture"');
+    const broken = await unwind(['doctor']);
+    expect(broken.code).toBe(5);
+    expect(broken.out).toContain('unwind track public.products');
+  });
+});
+
+describe('prune', () => {
+  it('says what it will delete, and deletes only with --yes or after a yes', async () => {
+    await pool.query(`update unwind.action set created_at = now() - interval '40 days',
+      xact_start = xact_start - interval '40 days'`);
+    await pool.query("update unwind.change set created_at = now() - interval '40 days'");
+    const actions = (): Promise<number[]> => column('select count(*)::int from unwind.action');
+
+    const refused = await unwind(['prune', '--older-than', '30d']);
+    expect(refused.code).toBe(2);
+    expect(refused.out).toContain('1 action');
+    expect((await unwind(['prune', '--older-than', '30d'], ['n'])).code).toBe(5);
+    expect(await actions()).toEqual([1]);
+    expect((await unwind(['prune', '--older-than', '30d'], ['y'])).code).toBe(0);
+    expect(await actions()).toEqual([0]);
+    const nothing = await unwind(['prune', '--older-than', '30d']);
+    expect(nothing).toMatchObject({ code: 0, err: '' });
+    expect((await unwind(['prune', '--older-than', '5m', '--yes'])).code).toBe(5);
+  });
+});
+
+describe('forget', () => {
+  it('erases a person, says what is left, and records who did it', async () => {
+    await act('shop', 'Order', placeOrder(1, 1));
+    const refused = await unwind(['forget', 'customers', '1']);
+    expect(refused.code).toBe(2);
+    const early = await unwind(['forget', 'customers', '1', '--yes']);
+    expect(early.code).toBe(0);
+    expect(early.out).toContain('still in customers');
+    expect(early.out).toContain('public.orders');
+
+    await pool.query('delete from customers where id = 1');
+    const done = await unwind(['forget', 'customers', 'id=1'], ['y']);
+    expect(done.code).toBe(0);
+    expect(done.out).not.toContain('still in customers');
+    expect(
+      await column(`select count(*)::int from unwind.change
+        where concat(old_row, new_row) like '%asha%'`),
+    ).toEqual([0]);
+    expect(await column('select distinct erased_by from unwind.erasure')).toEqual(['tester']);
+    expect((await unwind(['forget', 'customers', 'idd=1', '--yes'])).code).toBe(5);
+  });
+});
