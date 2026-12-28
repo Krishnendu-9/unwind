@@ -60,7 +60,8 @@ npm test
 `npm run test:unit` runs only the tests that don't need Docker.
 
 Random histories check that an undo gives the same data as if the mistake had never happened. See
-[docs/results.md](docs/results.md) for how often it does, and when it doesn't.
+[docs/results.md](docs/results.md) for how often it does, when it doesn't, and what tracking costs.
+`npm run measure` and `npm run bench` repeat the measurements.
 
 Design decisions are recorded in [docs/decisions.md](docs/decisions.md).
 

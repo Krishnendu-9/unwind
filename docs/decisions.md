@@ -337,3 +337,30 @@ Each entry says what was chosen, what else was considered, and why.
 
 **Chosen:** the connection comes from `DATABASE_URL` or the usual `PG...` variables. If none is set, the command stops. **Alternative:** a `--password` option, and the local database by default.
 **Why:** other users of a computer can see command lines. A tool that writes data shouldn't pick a database by itself.
+
+## Phase 8: what it costs
+
+### 65. One trigger call for each row, not for each statement (open question 2)
+
+**Chosen:** keep the row trigger. **Alternative:** one call for each statement, which gets all old and new rows at once.
+**Why:** we built both and compared them. Changing 10,000 rows took 0.87 s with the row trigger and 0.78 s with the other, and single sales showed no clear difference. That is too little to give something up. With a statement trigger, nothing says which old row became which new row if the key changed. App triggers that change a row again would also make the order in the log unclear.
+
+### 66. Accept the cost instead of recording less
+
+**Chosen:** leave the trigger as it is. **Alternative:** drop its foreign key, an index or the list of changed columns.
+**Why:** we left out one part at a time. No single part saved more than about 16%. Most of the time goes into building the old and new row and storing them, and an undo needs both.
+
+### 67. Measure with a server that waits for the disk
+
+**Chosen:** the benchmark starts its own PostgreSQL with default settings and uses `pgbench` inside the container. **Alternative:** reuse the test containers, which don't wait for the disk, and time the writes from Node.
+**Why:** waiting for the disk is a large part of a small transaction. Without it, the numbers wouldn't match a real server. Timing from Node would mostly measure the way to the database.
+
+### 68. The two databases take turns
+
+**Chosen:** measure off and on alternately, five times, and publish the middle, lowest and highest result. **Alternative:** measure one completely, then the other.
+**Why:** other programs on the computer make some minutes slower than others. Taking turns spreads that over both sides. The range shows readers how steady the numbers are.
+
+### 69. Don't make a large undo faster by checking less
+
+**Chosen:** an undo keeps reading everything three times: before locking, after locking, and after it has finished. **Alternative:** skip one of them to save time.
+**Why:** each one catches something else: an outdated preview, a change made just before the lock, and orders that copied the wrong price at the last moment. The time grows with the number of rows, and most mistakes are much smaller than 30,000 rows.
