@@ -1,0 +1,198 @@
+import type { Pool, PoolClient } from 'pg';
+import { ActionNotFoundError, loadChanges, loadErasures } from './loader.js';
+import { foldChanges, netChangedColumns } from './planner/fold.js';
+import { formatTime, groupBy, showKey, toText, type RenderOptions } from './planner/render.js';
+import type { ActionInfo } from './planner/snapshot.js';
+import type { Cells, JsonText } from './planner/values.js';
+import { count, plain, showValue } from './planner/words.js';
+import { inTransaction } from './transaction.js';
+
+export interface ActionSummary extends ActionInfo {
+  /** How many rows were inserted, updated and deleted in each table. */
+  changes: { table: string; op: 'I' | 'U' | 'D'; rows: number }[];
+  /** The action that this one undid. */
+  undoes: number | null;
+  /** The undo of this action, then the undo of that undo, and so on. Empty if never undone. */
+  undoneBy: number[];
+}
+
+export interface ActionFilter {
+  /** Only actions younger than this PostgreSQL interval, such as `3 hours`. */
+  since?: string;
+  actor?: string;
+  /** 20 unless given. */
+  limit?: number;
+}
+
+/** Lists what was done to tracked tables, newest first. */
+export async function listActions(
+  pool: Pool,
+  { since, actor, limit = 20 }: ActionFilter = {},
+): Promise<ActionSummary[]> {
+  return inTransaction(
+    pool,
+    (tx) =>
+      loadSummaries(
+        tx,
+        `($1::interval is null or created_at >= now() - $1::interval)
+         and ($2::text is null or actor = $2) order by id desc limit $3`,
+        [since ?? null, actor ?? null, limit],
+      ),
+    'isolation level repeatable read read only',
+  );
+}
+
+export interface ChangedRow {
+  table: string;
+  op: 'I' | 'U' | 'D';
+  /** The key before the action. */
+  pk: JsonText;
+  before: Cells | null;
+  after: Cells | null;
+  /** Columns whose value is different after the action. Only for updates. */
+  changed: string[];
+}
+
+export interface ActionDetail extends ActionSummary {
+  /** The overall change to each row, even if the action changed it several times. */
+  rows: ChangedRow[];
+  /** Changes that were removed from the log by `forget`. */
+  erased: { table: string; changes: number }[];
+}
+
+export async function getAction(pool: Pool, actionId: number): Promise<ActionDetail> {
+  return inTransaction(
+    pool,
+    async (tx) => {
+      const [summary] = await loadSummaries(tx, 'id = $1', [actionId]);
+      if (!summary) {
+        throw new ActionNotFoundError(actionId);
+      }
+      const rows = foldChanges(await loadChanges(tx, actionId)).map((row): ChangedRow => {
+        const { table, pk, before, after } = row;
+        const op = !before ? 'I' : !after ? 'D' : 'U';
+        return { table, op, pk, before, after, changed: netChangedColumns(row) };
+      });
+      const erased = (await loadErasures(tx, actionId))
+        .filter(({ own }) => own)
+        .map(({ table, changes }) => ({ table, changes }));
+      return { ...summary, rows, erased };
+    },
+    'isolation level repeatable read read only',
+  );
+}
+
+/** `chosen` is fixed SQL from this file. Values are always parameters. */
+async function loadSummaries(
+  tx: PoolClient,
+  chosen: string,
+  values: unknown[],
+): Promise<ActionSummary[]> {
+  const { rows } = await tx.query<ActionSummary>(
+    `select a.id::int as id, a.label, a.actor, a.source, a.undoes_action_id::int as undoes,
+            to_char(a.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as at,
+            (select coalesce(jsonb_agg(c order by c."table", c.op), '[]') from (
+               select table_name as "table", op, count(distinct pk) as rows
+               from unwind.change where action_id = a.id group by 1, 2) c) as changes,
+            (with recursive chain (id, n) as (
+               select undo_action_id, 1 from unwind.undo_run
+               where target_action_id = a.id and status = 'applied'
+               union all
+               select r.undo_action_id, c.n + 1 from chain c
+               join unwind.undo_run r on r.target_action_id = c.id and r.status = 'applied'
+             ) select coalesce(jsonb_agg(id order by n), '[]') from chain) as "undoneBy"
+     from (select * from unwind.action where ${chosen}) a
+     order by a.id desc`,
+    values,
+  );
+  return rows;
+}
+
+const OPERATIONS = { I: 'added', U: 'changed', D: 'deleted' } as const;
+const ROWS_SHOWN = 10;
+const VALUE_LENGTH = 60;
+
+/** Writes a list of actions as text, one block for each. */
+export function renderActions(
+  actions: readonly ActionSummary[],
+  { timeZone }: Pick<RenderOptions, 'timeZone'> = {},
+): string {
+  if (actions.length === 0) {
+    return 'No actions found.\n';
+  }
+  return actions
+    .map((action) => {
+      const changes = action.changes.map(
+        ({ table, op, rows }) => `${count(rows, table)} ${OPERATIONS[op]}`,
+      );
+      return toText([
+        `${action.id}  ${formatTime(action.at, timeZone)}  ${action.actor ?? 'unknown'}  ${action.label ?? '(no description)'}`,
+        `    ${[changes.join(', ') || 'no changes left in the log', ...undone(action)].join('. ')}`,
+      ]);
+    })
+    .join('');
+}
+
+function undone({ undoneBy }: ActionSummary): string[] {
+  const [first, ...others] = undoneBy;
+  if (first === undefined) {
+    return [];
+  }
+  const later = others.map(
+    (id, n) => `, then ${n % 2 === 0 ? 'brought back' : 'undone again'} by action ${id}`,
+  );
+  return [`Undone by action ${first}${later.join('')}.`];
+}
+
+/** Writes what one action changed as text. */
+export function renderAction(action: ActionDetail, options: RenderOptions = {}): string {
+  const lines = [
+    `Action ${action.id}: ${action.label ?? 'no description'}`,
+    `Made by ${action.actor ?? 'someone unknown'}, ${formatTime(action.at, options.timeZone)}.`,
+    ...undone(action),
+  ];
+  const kindOf = ({ op, changed }: ChangedRow): string =>
+    op === 'U' && changed.length === 0 ? 'saved without a change' : OPERATIONS[op];
+  for (const group of groupBy(action.rows, (row) => [row.table, kindOf(row)])) {
+    const [first] = group;
+    if (!first) {
+      continue;
+    }
+    lines.push('', `${count(group.length, first.table)} ${kindOf(first)}`);
+    const shown = options.expand ? group : group.slice(0, ROWS_SHOWN);
+    lines.push(...shown.map((row) => `  - ${describeRow(row, options.expand ?? false)}`));
+    if (group.length > shown.length) {
+      lines.push(`  - and ${group.length - shown.length} more`);
+    }
+  }
+  if (action.rows.length === 0 && action.erased.length === 0) {
+    lines.push('', 'It changed nothing overall.');
+  }
+  if (action.erased.length > 0) {
+    lines.push('');
+  }
+  for (const { table, changes } of action.erased) {
+    lines.push(
+      `ℹ️  ${changes} ${changes === 1 ? 'change' : 'changes'} to ${table} ${changes === 1 ? 'was' : 'were'} erased from the log`,
+    );
+  }
+  return toText(lines);
+}
+
+function describeRow({ pk, before, after, changed }: ChangedRow, whole: boolean): string {
+  const show = (cells: Cells | null, name: string): string => {
+    const text = showValue(cells?.[name] ?? 'null');
+    const letters = Array.from(text);
+    return whole || letters.length <= VALUE_LENGTH
+      ? text
+      : `${letters.slice(0, VALUE_LENGTH).join('')}…`;
+  };
+  const key = Object.keys(JSON.parse(pk) as object);
+  const cells =
+    before && after
+      ? changed.map((name) => `${plain(name)} ${show(before, name)} → ${show(after, name)}`)
+      : Object.keys(before ?? after ?? {})
+          .filter((name) => !key.includes(name))
+          .map((name) => `${plain(name)} ${show(before ?? after, name)}`);
+  return [showKey(pk), cells.join(', ')].filter(Boolean).join(': ');
+}

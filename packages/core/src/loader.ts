@@ -7,6 +7,7 @@ import {
   probeKey,
   rowKey,
   type ActionInfo,
+  type Erasure,
   type History,
   type LaterChange,
   type LoggedChange,
@@ -73,6 +74,7 @@ export async function loadSnapshot(tx: PoolClient, actionId: number): Promise<Sn
     tables,
     rules,
     events: await loadEvents(tx, actionId, [...involved]),
+    erasures: await loadErasures(tx, actionId),
     undone: await loadUndoHistory(tx, actionId),
   };
   return { ...history, matches: await lookUp(tx, neededProbes(history), tables) };
@@ -100,7 +102,7 @@ async function loadActions(
   return Object.fromEntries(rows.map((row) => [Number(row.id), { ...row, id: Number(row.id) }]));
 }
 
-async function loadChanges(tx: PoolClient, actionId: number): Promise<LoggedChange[]> {
+export async function loadChanges(tx: PoolClient, actionId: number): Promise<LoggedChange[]> {
   const { rows } = await tx.query<LoggedChange & { id: string }>(
     `select id, table_name as "table", op, pk::text as pk, new_pk::text as "newPk",
             unwind.cells(old_row) as before, unwind.cells(new_row) as after,
@@ -164,6 +166,16 @@ async function loadEvents(
      where e.table_name = any ($2::text[])
      order by e.id`,
     [actionId, tables],
+  );
+  return rows;
+}
+
+export async function loadErasures(tx: PoolClient, actionId: number): Promise<Erasure[]> {
+  const { rows } = await tx.query<Erasure>(
+    `select table_name as "table", sum(changes)::int as changes, action_id = $1 as own
+     from unwind.erasure where action_id >= $1
+     group by 1, 3 order by 3 desc, 1`,
+    [actionId],
   );
   return rows;
 }

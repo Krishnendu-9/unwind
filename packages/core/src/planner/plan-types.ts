@@ -104,6 +104,7 @@ export interface Warning {
     | 'app_triggers'
     | 'broken_rule'
     | 'counter_assumption'
+    | 'erased'
     | 'external'
     | 'late_copies'
     | 'no_rules'

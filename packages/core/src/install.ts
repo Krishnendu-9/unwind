@@ -39,6 +39,24 @@ function readSql(path: string): Promise<string> {
   return readFile(new URL(path, SQL_DIR), 'utf8');
 }
 
+/** Whether this database lacks migrations that this version of Unwind has. */
+export async function findPendingMigrations(tx: PoolClient): Promise<'none' | 'some' | 'all'> {
+  const { rows } = await tx.query<{ installed: boolean }>(
+    "select to_regclass('unwind.migration') is not null as installed",
+  );
+  if (!rows[0]?.installed) {
+    return 'all';
+  }
+  return (await listMissingMigrations(tx)).length > 0 ? 'some' : 'none';
+}
+
+async function listMissingMigrations(tx: PoolClient): Promise<string[]> {
+  const { rows } = await tx.query<{ name: string }>('select name from unwind.migration');
+  const done = new Set(rows.map((row) => row.name));
+  const files = await readdir(new URL('migrations/', SQL_DIR));
+  return files.filter((name) => name.endsWith('.sql') && !done.has(name)).sort();
+}
+
 async function applyMigrations(tx: PoolClient): Promise<string[]> {
   await tx.query(
     `create table if not exists unwind.migration (
@@ -46,10 +64,7 @@ async function applyMigrations(tx: PoolClient): Promise<string[]> {
        applied_at timestamptz not null default now()
      )`,
   );
-  const { rows } = await tx.query<{ name: string }>('select name from unwind.migration');
-  const done = new Set(rows.map((row) => row.name));
-  const files = await readdir(new URL('migrations/', SQL_DIR));
-  const missing = files.filter((name) => name.endsWith('.sql') && !done.has(name)).sort();
+  const missing = await listMissingMigrations(tx);
   for (const name of missing) {
     await tx.query(await readSql(`migrations/${name}`));
     await tx.query('insert into unwind.migration (name) values ($1)', [name]);
@@ -69,7 +84,9 @@ async function tryEventTriggers(tx: PoolClient): Promise<void> {
   }
 }
 
-async function detectionMethod(tx: PoolClient): Promise<InstallResult['schemaChangeDetection']> {
+export async function detectionMethod(
+  tx: PoolClient,
+): Promise<InstallResult['schemaChangeDetection']> {
   const { rowCount } = await tx.query(
     "select from pg_event_trigger where evtname = 'unwind_on_alter' and evtenabled <> 'D'",
   );

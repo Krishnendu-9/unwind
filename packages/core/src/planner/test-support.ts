@@ -172,6 +172,7 @@ export function snapshot(input: SnapshotInput): Snapshot {
     copies: [],
     rules: RULES,
     events: [],
+    erasures: [],
     undone: { chain: [], plannedItems: [] },
     ...input,
     tables: Object.fromEntries(tables.map((facts) => [facts.name, facts])),
