@@ -28,10 +28,12 @@
     "test:concurrency": "vitest run --project concurrency",
     "measure": "vitest run --project measure",
     "bench": "vitest run --project bench",
+    "links": "vitest run --project links",
     "db:up": "docker compose -f demo/docker-compose.yml up -d --wait",
     "db:down": "docker compose -f demo/docker-compose.yml down"
   },
   "devDependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@eslint/js": "^10.0.1",
     "@testcontainers/postgresql": "^11.14.0",
     "@types/node": "^20.19.43",

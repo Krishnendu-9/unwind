@@ -166,3 +166,15 @@ The log held 377,068 other entries before this.
   seconds. Rows that aren't part of the undo aren't locked.
 - **The computer was also doing other work.** Compare off with on, rather than reading the numbers as
   what your server will do. Rows here are small, and the tables fit in memory.
+
+## Can an AI find the copies and counters?
+
+Unwind has to be told which columns are copies and which are counters. This test asks an AI model to
+find them in ten made-up schemas with 30 such links, from names and types alone. The pass marks were
+committed before the run and are in [the test's description](../test/links/README.md).
+
+<!-- links:start -->
+
+Not run yet.
+
+<!-- links:end -->
