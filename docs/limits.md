@@ -36,13 +36,22 @@ What Unwind cannot see or does not support. This list grows as each part is buil
 - Values worked out by a formula, such as a total, unless a rule covers them.
 - Whether an expression index, a partial unique index, an exclusion constraint or a check constraint would refuse an old value. The first three are named in the preview. If any constraint is broken, the undo stops without changing anything.
 
+## Removing data from the log
+
+- An action that was deleted with `prune` can't be undone. Nor can anything that `forget` erased.
+- `prune` can't see transactions that are still open. If one stays open longer than the age you give, a later change to the same row as a mistake could already be gone when it commits. Choose an age well above your longest transaction. Less than an hour isn't allowed.
+- `forget` works on one row. It names other tables whose logged rows belong to it, but doesn't erase those.
+- `forget` can't clean descriptions of actions or the names of the people who did them, so don't put personal data in descriptions.
+- If the row still exists, its data is recorded again when it changes or is deleted. Delete it first, then use `forget`.
+- Erased data can stay in the database's files until PostgreSQL cleans them up (`VACUUM`), and stays in its write-ahead log and in backups for as long as you keep those.
+
 ## While an undo runs
 
 - An app that read a wrong value before the undo can still save it afterwards. Preview the same action again to list such copies.
 - App triggers run. If one changes a value that the undo wrote, the undo stops and changes nothing. If one changes other tracked rows, the undo reports it.
 - The rows involved are locked until the undo finishes, so the app may have to wait. For a large undo that can be several seconds.
 - If the rows stay busy for 5 seconds, the undo gives up without changing anything. The time can be changed.
-- In a busy shop, each new order with the wrong price makes the preview out of date, because it's one more thing to decide. The undo then needs a new preview.
+- New orders that copied the wrong price after the preview don't stop the undo, but they aren't corrected either. The result lists them, and they need checking by hand.
 - If three or more transactions wait for each other in a circle, PostgreSQL could still cancel the app's work instead of the undo. We expect this to be very rare.
 - App transactions that run at `repeatable read` or `serializable` can fail with a serialization error if the undo changes their rows. That is normal at those levels, and the app should retry.
 - `json` columns get back the same data, but not the same spacing or key order. `jsonb` columns aren't affected.

@@ -358,6 +358,20 @@ function findWarnings(
     );
   }
 
+  for (const { table, changes, own } of snapshot.erasures) {
+    if (own) {
+      add(
+        'erased',
+        `${changes} ${changes === 1 ? 'change' : 'changes'} to ${table} ${changes === 1 ? 'was' : 'were'} erased from the log. This undo leaves out what the action did to those rows.`,
+      );
+    } else if (snapshot.rules.some((rule) => rule.kind === 'copy' && rule.table === table)) {
+      add(
+        'erased',
+        `Rows of ${table} were erased from the log after the action. If they copied a wrong value, Unwind can't tell.`,
+      );
+    }
+  }
+
   const broken = snapshot.rules.filter(
     ({ table, column, sourceTable, sourceColumn }) =>
       !hasColumn(snapshot, table, column) ||

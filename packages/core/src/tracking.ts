@@ -16,7 +16,15 @@ export async function track(pool: Pool, table: string, options: TrackOptions = {
 
 /** Stops capturing changes to a table. What was already logged is kept. */
 export async function untrack(pool: Pool, table: string): Promise<void> {
-  await pool.query('select unwind.untrack($1::regclass)', [table]);
+  // A table that was dropped has nothing left to look up.
+  const { rowCount } = await pool.query(
+    `delete from unwind.tracked_table t
+     where t.table_name = $1 and not exists (select from pg_class where oid = t.table_oid)`,
+    [table],
+  );
+  if (rowCount === 0) {
+    await pool.query('select unwind.untrack($1::regclass)', [table]);
+  }
 }
 
 /**

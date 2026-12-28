@@ -1,4 +1,4 @@
-import type { PoolClient } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import type { TableFacts } from './planner/snapshot.js';
 
 /**
@@ -6,7 +6,7 @@ import type { TableFacts } from './planner/snapshot.js';
  * a foreign key in either direction. Names of tables that no longer exist are skipped.
  */
 export async function loadTableFacts(
-  tx: PoolClient,
+  tx: Pool | PoolClient,
   names: readonly string[],
 ): Promise<Record<string, TableFacts>> {
   const { rows } = await tx.query<{ facts: TableFacts }>(

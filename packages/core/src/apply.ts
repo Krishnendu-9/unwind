@@ -2,11 +2,11 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import pg, { type Pool, type PoolClient } from 'pg';
 import { loadSnapshot, sameColumns } from './loader.js';
 import { asLockedOut, LockedOutError, Patience } from './patience.js';
-import { plan } from './plan-action.js';
+import { compareWithApproved, type Approved } from './planner/approval.js';
 import { InvalidAnswersError } from './planner/conflicts.js';
 import type { Answer, AskItem, Plan, WriteItem } from './planner/plan-types.js';
-import { findLateCopies, planUndo, writesToApply, type LateCopy } from './planner/plan.js';
-import { rowKey, type Snapshot } from './planner/snapshot.js';
+import { findLateCopies, writesToApply, type LateCopy } from './planner/plan.js';
+import { cellKey, rowKey, type Snapshot } from './planner/snapshot.js';
 import type { JsonText } from './planner/values.js';
 import { inTransaction } from './transaction.js';
 import { carryOut, UnexpectedResultError, verify } from './write.js';
@@ -38,7 +38,7 @@ export type ApplyResult =
       kept: AskItem[];
       /** Rows that were changed by app triggers while the undo ran, by table. */
       sideEffects: { table: string; rows: number }[];
-      /** Copies of the wrong value that were saved too late for the undo to see. */
+      /** Rows that copied the value after the preview. Nobody decided about them, so they stay. */
       lateCopies: LateCopy[];
     }
   /** There was nothing to write. */
@@ -51,18 +51,19 @@ export type ApplyResult =
 
 type Outcome =
   | Exclude<ApplyResult, { status: 'applied' | 'failed' }>
-  | Omit<Extract<ApplyResult, { status: 'applied' }>, 'lateCopies'>;
+  | (Omit<Extract<ApplyResult, { status: 'applied' }>, 'lateCopies'> & { newCopies: LateCopy[] });
 
 /**
  * Carries out an undo that a person approved. It locks the rows, plans again, and only goes ahead
  * if every decision is still the same as in the approved plan. Either all of it happens or none.
+ * Copies that were made after the preview are left alone and listed in the result.
  *
  * If a row stays locked, the undo lets go of everything and starts again, until its time is up.
  */
 export async function apply(
   pool: Pool,
   actionId: number,
-  approved: Pick<Plan, 'fingerprint'>,
+  approved: Approved,
   options: ApplyOptions = {},
 ): Promise<ApplyResult> {
   const deadline = performance.now() + (options.lockTimeoutMs ?? 5_000);
@@ -99,45 +100,48 @@ export async function apply(
   if (outcome.status !== 'applied') {
     return outcome;
   }
-  const lateCopies = await inTransaction(
+  const later = await inTransaction(
     pool,
     async (tx) => findLateCopies(await loadSnapshot(tx, actionId)),
     'isolation level repeatable read read only',
   );
-  return { ...outcome, lateCopies };
+  const { newCopies, ...applied } = outcome;
+  const lateCopies = new Map(
+    [...newCopies, ...later].map((copy) => [cellKey(copy.table, copy.pk, copy.column), copy]),
+  );
+  return { ...applied, lateCopies: [...lateCopies.values()] };
 }
 
 async function attempt(
   tx: PoolClient,
   actionId: number,
-  approved: Pick<Plan, 'fingerprint'>,
+  approved: Approved,
   options: ApplyOptions,
   deadline: number,
 ): Promise<Outcome> {
   const { answers = {}, actor, statementTimeoutMs = 60_000 } = options;
   const began = performance.now();
   await tx.query(`select set_config('statement_timeout', $1, true)`, [String(statementTimeoutMs)]);
-  const before = await loadSnapshot(tx, actionId);
-  const expected = planUndo(before);
-  if (before.undone.chain.length > 0) {
-    return { status: 'already_undone', plan: expected };
+  const before = compareWithApproved(await loadSnapshot(tx, actionId), approved);
+  if (before.snapshot.undone.chain.length > 0) {
+    return { status: 'already_undone', plan: before.plan };
   }
-  if (expected.fingerprint !== approved.fingerprint) {
-    return { status: 'stale', plan: expected };
+  if (!before.approved) {
+    return { status: 'stale', plan: before.plan };
   }
-  const restored = chooseRestored(expected, answers);
+  const restored = chooseRestored(before.plan, answers);
 
   // From here on nobody else can change these rows. Something may have changed just before the
   // locks were granted, so everything is read and decided again.
   const patience = await Patience.start(tx, { began, deadline, statementTimeoutMs });
-  await lockRows(patience, expected, before);
+  await lockRows(patience, before.plan, before.snapshot);
   await patience.startWriting();
-  const snapshot = await loadSnapshot(tx, actionId);
-  const current = planUndo(snapshot);
+  const now = compareWithApproved(await loadSnapshot(tx, actionId), approved);
+  const { snapshot, plan: current, newCopies } = now;
   if (snapshot.undone.chain.length > 0) {
     return { status: 'already_undone', plan: current };
   }
-  if (current.fingerprint !== approved.fingerprint) {
+  if (!now.approved) {
     return { status: 'stale', plan: current };
   }
 
@@ -174,6 +178,7 @@ async function attempt(
       (item): item is AskItem => item.kind === 'ask' && !restored.has(item.id),
     ),
     sideEffects: await findSideEffects(tx, undoActionId, writes),
+    newCopies,
   };
 }
 
@@ -277,16 +282,21 @@ async function findSideEffects(
 async function explainFailure(
   pool: Pool,
   actionId: number,
-  approved: Pick<Plan, 'fingerprint'>,
+  approved: Approved,
   options: ApplyOptions,
   error: Error,
 ): Promise<ApplyResult> {
-  const current = await plan(pool, actionId);
-  if (current.warnings.some(({ kind }) => kind === 'already_undone')) {
+  const now = await inTransaction(
+    pool,
+    async (tx) => compareWithApproved(await loadSnapshot(tx, actionId), approved),
+    'isolation level repeatable read read only',
+  );
+  const { plan: current } = now;
+  if (now.snapshot.undone.chain.length > 0) {
     return { status: 'already_undone', plan: current };
   }
   // A row that didn't exist couldn't be locked. If someone created it meanwhile, the plan differs.
-  if (current.fingerprint !== approved.fingerprint) {
+  if (!now.approved) {
     await recordAttempt(pool, actionId, 'stale', current, options);
     return { status: 'stale', plan: current };
   }

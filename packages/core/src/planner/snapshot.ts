@@ -21,6 +21,7 @@ export interface History {
   tables: Readonly<Record<string, TableFacts>>;
   rules: readonly Rule[];
   events: readonly UncoveredEvent[];
+  erasures: readonly Erasure[];
   undone: UndoHistory;
 }
 
@@ -116,6 +117,14 @@ export interface Rule {
   /** For copy rules: column of `table` to the column of `sourceTable` it refers to. */
   join: Readonly<Record<string, string>> | null;
   minValue: JsonText | null;
+}
+
+/** Log entries that were removed because someone asked for their data to be erased. */
+export interface Erasure {
+  table: string;
+  changes: number;
+  /** Whether they belonged to the action itself, or to a later one. */
+  own: boolean;
 }
 
 export interface UncoveredEvent {

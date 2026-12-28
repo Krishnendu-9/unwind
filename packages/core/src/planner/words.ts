@@ -1,6 +1,14 @@
 import type { ActorRef, Answer, AskReason, NoteReason } from './plan-types.js';
 import type { JsonText } from './values.js';
 
+/**
+ * Replaces characters that could start a new line, move the cursor or change the reading direction.
+ * Labels and values come from the app's users, and must not be able to fake other output.
+ */
+export function printable(text: string): string {
+  return text.replace(/[\p{Cc}\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]+/gu, ' ');
+}
+
 /** Turns a table or column name into words: `public.order_items` becomes "order items". */
 export function plain(name: string): string {
   const last = /(?:"((?:[^"]|"")*)"|([^."]+))$/.exec(name);

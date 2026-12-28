@@ -1,12 +1,34 @@
 export { apply, type Answers, type ApplyOptions, type ApplyResult } from './apply.js';
+export { doctor, renderDoctor, type DoctorReport, type Finding } from './doctor.js';
+export { forget, prune, type ForgetResult, type PruneResult } from './housekeeping.js';
 export { install, type InstallResult } from './install.js';
 export { ActionNotFoundError } from './loader.js';
+export {
+  getAction,
+  listActions,
+  renderAction,
+  renderActions,
+  type ActionDetail,
+  type ActionFilter,
+  type ActionSummary,
+  type ChangedRow,
+} from './log.js';
 export { plan } from './plan-action.js';
+export type { Approved } from './planner/approval.js';
 export { InvalidAnswersError } from './planner/conflicts.js';
+export { printable } from './planner/words.js';
 export type * from './planner/plan-types.js';
 export type { LateCopy } from './planner/plan.js';
 export { renderPlan, renderResult, type RenderOptions } from './planner/render.js';
-export { addRule, type NewRule } from './rules.js';
+export {
+  addRule,
+  approveRule,
+  listRules,
+  rejectRule,
+  renderRules,
+  type NewRule,
+  type StoredRule,
+} from './rules.js';
 export { runAction, type ActionDetails } from './run-action.js';
 export {
   assertSupportedVersion,

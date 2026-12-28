@@ -118,8 +118,8 @@ describe('work that was not finished when the undo started', () => {
     expect(await query('select product_id from orders')).toEqual([{ product_id: 4 }]);
   });
 
-  it('is noticed even if the database runs everything as repeatable read', async () => {
-    const mistake = await act('rahul', 'Wrong', 'update products set price = 99 where id = 1');
+  it('is seen even if the database runs everything as repeatable read', async () => {
+    const mistake = await act('rahul', 'Wrong', 'update products set stock = 60 where id = 1');
     const strict = new pg.Pool({
       connectionString: shop.url,
       options: '-c default_transaction_isolation=repeatable\\ read',
@@ -128,15 +128,14 @@ describe('work that was not finished when the undo started', () => {
       const approved = await plan(strict, mistake);
       const status = await withConnection(pool, async (other) => {
         await other.query('begin');
-        await other.query(
-          'insert into orders (customer_id, product_id, unit_price) values (1, 1, 99)',
-        );
+        await other.query('update products set stock = stock - 10 where id = 1');
         const undo = apply(strict, mistake, approved);
         await waitUntilBlocked(pool);
         await other.query('commit');
         return (await undo).status;
       });
-      expect(status).toBe('stale');
+      expect(status).toBe('applied');
+      expect(await products()).toMatchObject([{ stock: 90 }, {}, {}]);
     } finally {
       await strict.end();
     }
@@ -232,7 +231,7 @@ describe('deadlocks', () => {
     }
     const plans = await Promise.all(mistakes.map((id) => plan(pool, id)));
     const results = await Promise.all(
-      mistakes.map((id, i) => apply(pool, id, plans[i] ?? { fingerprint: '' })),
+      mistakes.map((id, i) => apply(pool, id, plans[i] ?? { fingerprint: '', items: [] })),
     );
     expect(results.map(({ status }) => status)).toEqual(mistakes.map(() => 'applied'));
     expect(await products()).toMatchObject([{ stock: 100 }, { stock: 100 }, { stock: 100 }]);
