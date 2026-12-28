@@ -81,3 +81,71 @@ leaves **6,511**, of which 6,511 are different from each other.
   counts the shelf and types in the number, the undo gets it wrong, with only a warning. A separate
   test shows this.
 - **Columns under an ignore rule**, such as `updated_at`, aren't compared.
+
+## What does it cost?
+
+**How it was measured.** Two databases hold the same shop with 10,000 products. Unwind tracks one of
+them. The small transactions are run by PostgreSQL's own tool, `pgbench`, and the two databases take
+turns, five times each. The tables show the middle result, with the lowest and highest in brackets.
+The server waits for the disk after every transaction, as it normally does.
+
+For the undo, someone sets a wrong price for many products and orders copy it. The preview reads the
+log and decides. The undo then corrects every product and every order. Meanwhile someone keeps
+selling the same products, one after another.
+
+To repeat it, use `npm run bench`. It takes about five minutes.
+
+<!-- cost:start -->
+
+Measured on PostgreSQL 16.16 with its default settings, in Docker with 4 processors of a 12th Gen Intel(R) Core(TM) i5-12450H, and Node 26.15.1.
+
+### Small transactions
+
+| Work           | At the same time | Per second, off     | Per second, on      | Change | Typical time    | Slowest 1%      |
+| -------------- | ---------------- | ------------------- | ------------------- | ------ | --------------- | --------------- |
+| Sell one item  | 1                | 552 (487–667)       | 461 (371–514)       | −17%   | 1.6 ms → 2.0 ms | 3.4 ms → 4.8 ms |
+| Sell one item  | 8                | 3,538 (3,140–3,700) | 2,605 (2,319–2,707) | −26%   | 2.1 ms → 2.9 ms | 4.3 ms → 6.6 ms |
+| Place an order | 1                | 576 (527–683)       | 443 (391–473)       | −23%   | 1.5 ms → 2.1 ms | 4.1 ms → 5.6 ms |
+| Place an order | 8                | 3,400 (3,155–3,464) | 1,875 (1,729–2,305) | −45%   | 2.1 ms → 3.8 ms | 4.8 ms → 9.6 ms |
+
+### One statement that changes 10,000 rows
+
+| Tracking off | Tracking on | Change | Extra time for each row |
+| ------------ | ----------- | ------ | ----------------------- |
+| 62.2 ms      | 1.1 s       | 17×    | 102 µs                  |
+
+### Size of the log
+
+| Changes                     | For each changed row | For a million changed rows |
+| --------------------------- | -------------------- | -------------------------- |
+| One row in each transaction | 914 bytes            | 914 MB                     |
+| Many rows in one statement  | 695 bytes            | 695 MB                     |
+
+Measured with 100,000 rows each, and calculated for a million.
+
+### Undoing a wrong price
+
+| Products | Orders that copied it | Read the log | Decide  | Undo everything | Longest wait for a sale |
+| -------- | --------------------- | ------------ | ------- | --------------- | ----------------------- |
+| 100      | 200                   | 58.7 ms      | 17.6 ms | 330 ms          | 183 ms                  |
+| 1,000    | 2,000                 | 395 ms       | 122 ms  | 1.9 s           | 1.1 s                   |
+| 10,000   | 20,000                | 1.5 s        | 440 ms  | 11.0 s          | 6.4 s                   |
+
+The log held 377,068 other entries before this.
+
+<!-- cost:end -->
+
+### What this means
+
+- **Small transactions get slower, but stay quick.** Each took 0.4 to 1.7 ms longer here. The server
+  handled 17% to 45% fewer of them. A full run just before this one gave 28% to 37%, so take these as
+  rough sizes.
+- **Large changes pay the most.** Tracking adds about a tenth of a millisecond for each changed row.
+  A nightly job that rewrites a whole table becomes many times slower.
+- **The log grows by roughly 1 GB for a million changes to this shop's products.** Each entry holds the
+  whole row before and after, so wide rows need more. `unwind prune` deletes old entries.
+- **A preview of a very large mistake takes seconds**, and changes nothing meanwhile.
+- **While an undo writes, other changes to the same rows wait.** For 30,000 rows that was about 6
+  seconds. Rows that aren't part of the undo aren't locked.
+- **The computer was also doing other work.** Compare off with on, rather than reading the numbers as
+  what your server will do. Rows here are small, and the tables fit in memory.

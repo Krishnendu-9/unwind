@@ -14,7 +14,10 @@ export default defineConfig({
     projects: [
       {
         resolve,
-        test: { name: 'unit', include: ['packages/*/src/**/*.test.ts'] },
+        test: {
+          name: 'unit',
+          include: ['packages/*/src/**/*.test.ts', 'test/bench/**/*.test.ts'],
+        },
       },
       {
         resolve,
@@ -53,6 +56,16 @@ export default defineConfig({
           name: 'measure',
           include: ['test/property/**/*.measure.ts'],
           globalSetup,
+          testTimeout: 1_800_000,
+          hookTimeout: 60_000,
+        },
+      },
+      {
+        // Only runs through `npm run bench`. It starts a server of its own, with normal settings.
+        resolve,
+        test: {
+          name: 'bench',
+          include: ['test/bench/**/*.measure.ts'],
           testTimeout: 1_800_000,
           hookTimeout: 60_000,
         },

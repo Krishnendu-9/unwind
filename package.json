@@ -22,6 +22,7 @@
     "test:property": "vitest run --project property",
     "test:concurrency": "vitest run --project concurrency",
     "measure": "vitest run --project measure",
+    "bench": "vitest run --project bench",
     "db:up": "docker compose -f demo/docker-compose.yml up -d --wait",
     "db:down": "docker compose -f demo/docker-compose.yml down"
   },
