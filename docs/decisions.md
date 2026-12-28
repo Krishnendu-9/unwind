@@ -163,3 +163,50 @@ Each entry says what was chosen, what else was considered, and why.
 
 **Chosen:** the first three rows and a count, with an option to show all. **Alternative:** always list everything.
 **Why:** 20,000 lines can't be read, and the group is what gets decided.
+
+## Phase 3: carrying out an undo
+
+### 32. Lock, read again, and decide again
+
+**Chosen:** `apply` locks the rows and makes the plan again inside the transaction. If its fingerprint differs from the approved plan, nothing is written. **Alternative:** trust the preview.
+**Why:** a preview can be minutes old. The same planner code decides both times, so the preview and the undo can't disagree.
+
+### 33. Row locks at READ COMMITTED, not SERIALIZABLE
+
+**Chosen:** explicit row locks. **Alternative:** the SERIALIZABLE isolation level.
+**Why:** SERIALIZABLE only protects against transactions that also use it, and most apps don't. A row lock holds back everyone who tries to change the row.
+
+### 34. Always lock rows in the same order
+
+**Chosen:** sort by table, then by key. **Alternative:** lock rows as they come up.
+**Why:** if two undos lock the same rows in different orders, each can wait for the other forever. The app doesn't follow our order, so a lock timeout ends any wait, and the person can try again.
+
+### 35. A lock can't stop every late copy
+
+**Chosen:** take a `FOR UPDATE` lock on rows that others copy from, and look for late copies afterwards. **Alternative:** claim that the lock is enough.
+**Why:** the lock makes the undo wait for orders that are already being saved. But an app can read the wrong price, wait, and save its order after the undo. We tested this. Previewing the action again lists such orders.
+
+### 36. Check the result before committing
+
+**Chosen:** read every written row again, and roll back if a value isn't what the plan said. **Alternative:** trust that the writes worked.
+**Why:** app triggers run during an undo. If putting an order back makes a trigger take stock again, the stock would be wrong without anyone noticing.
+
+### 37. Write all columns of a row at once, and dependent rows separately
+
+**Chosen:** one update for each row. Rows share a statement only if they don't depend on each other. **Alternative:** one statement per value, or one large statement per table.
+**Why:** a rule such as `start < end` can fail if the columns are restored one after the other. And PostgreSQL chooses the order of rows inside a statement, which matters when a unique value moves from one row to another.
+
+### 38. An action can be undone once, and the undo can be undone too
+
+**Chosen:** an undo is an ordinary logged action. A unique index allows one successful undo for each action. **Alternative:** a separate "redo" feature.
+**Why:** the same code handles both directions. Tests show that undoing an undo gives back exactly the same data. If someone tries to undo an action twice, Unwind says which action to undo instead.
+
+### 39. The operator can record an undo, but can't edit the log
+
+**Chosen:** two database functions that only add a record. **Alternative:** give the operator write access to the log tables.
+**Why:** the person who undoes things shouldn't be able to rewrite what happened.
+
+### 40. Restoring everything or nothing
+
+**Chosen:** if the database refuses any part, the whole undo is rolled back, and the attempt is recorded with the reason. **Alternative:** keep the parts that worked.
+**Why:** a half-finished undo is harder to understand than the mistake was.
