@@ -156,6 +156,7 @@ Each entry says what was chosen, what else was considered, and why.
 
 ### 30. Note values that already match, without asking
 
+**Replaced in phase 5 by decision 44.**
 **Chosen:** if a later change left the value equal to the one before the mistake, mention it but don't ask. **Alternative:** ask anyway.
 **Why:** both answers would do the same thing. It could still hide a rare case: doubled by mistake, then halved on purpose. Phase 5 will measure how often that matters.
 
@@ -210,3 +211,45 @@ Each entry says what was chosen, what else was considered, and why.
 
 **Chosen:** if the database refuses any part, the whole undo is rolled back, and the attempt is recorded with the reason. **Alternative:** keep the parts that worked.
 **Why:** a half-finished undo is harder to understand than the mistake was.
+
+## Phase 5: random histories
+
+### 41. Play every history twice, on real PostgreSQL
+
+**Chosen:** run a random history once with the mistake and its undo, and once without the mistake. Then compare every value. **Alternative:** list the expected results by hand.
+**Why:** the second database shows what should have happened, so nobody has to work out the right answer. It also finds cases that nobody thought of.
+
+### 42. Operations say what a person wants, not which values to write
+
+**Chosen:** "raise prices by 10%" reads the live price, and customers are found by email. New rows get an id from their place in the history. **Alternative:** replay recorded values, and let the database choose ids.
+**Why:** the same operation must be able to have a different effect without the mistake. If the database chose the ids, one missing customer would shift all later ids, and every later row would look wrong.
+
+### 43. Only a question counts as asking
+
+**Chosen:** a wrong value is a hidden error unless a question names that value or its row. **Alternative:** also accept notes and warnings.
+**Why:** people skip notes. The strict count makes our own result look worse, but it's easier to defend.
+
+### 44. Ask about a value that is back to what it was (replaces part of decision 30)
+
+**Chosen:** if a later change left a value, or a copy of it, the same as before the mistake, ask. Keeping it is the only answer offered. **Alternative:** a note, as before.
+**Why:** a price doubled by mistake and then halved on purpose looks right, but it should be half the old price. With only a note, 33 of 5,939 histories ended with a hidden error. Now none do. The cost was 117 more questions in the same histories, 75 of them not needed, for example when someone already corrected the price by hand.
+
+### 45. Compare with two simpler tools, and be fair to them
+
+**Chosen:** "naive" puts every old value back. "Row conflict" leaves out rows that were touched later. Both write only the changed columns, and put parents back before children. **Alternative:** publish our numbers alone.
+**Why:** a number means little without something to compare it with. Making the others weaker than necessary would make the comparison worthless.
+
+### 46. Count the known limit separately
+
+**Chosen:** split the histories by whether the mistake changed the success of a later action, and give each group its own percentage. **Alternative:** one percentage over all histories.
+**Why:** Unwind can't bring back an order that was never saved. One overall number would hide how often that goes wrong when it happens.
+
+### 47. A new seed for every test run, a fixed seed for published numbers
+
+**Chosen:** `npm test` plays 360 histories from a new seed and prints it. `npm run measure` plays 10,000 from a fixed seed. **Alternative:** a fixed seed everywhere.
+**Why:** new seeds keep finding new cases, and the printed seed makes a failure repeatable. Published numbers must come out the same for anyone who checks them.
+
+### 48. No waiting for the disk in test containers
+
+**Chosen:** the test server runs with `fsync` off. **Alternative:** PostgreSQL's default.
+**Why:** the container is deleted after the run, so it never has to survive a crash. A small write took about a third less time. The development database keeps the default.

@@ -26,10 +26,12 @@ export type Write =
 export type AskReason =
   | 'changed_later'
   | 'changed_unrecorded'
+  | 'same_as_before'
   | 'below_minimum'
   | 'not_a_number'
   | 'copied_value'
   | 'copied_after_change'
+  | 'copy_same_as_before'
   | 'key_changed'
   | 'key_taken'
   | 'unique_taken'
@@ -44,7 +46,6 @@ export type AskReason =
 export type NoteReason =
   | 'already_back'
   | 'already_deleted'
-  | 'copy_already_right'
   | 'deleted_later'
   | 'key_changed_later'
   | 'not_tracked'

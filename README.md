@@ -16,6 +16,9 @@ npm test
 `npm test` starts a temporary PostgreSQL 16 container and removes it afterwards.
 `npm run test:unit` runs only the tests that don't need Docker.
 
+Random histories check that an undo gives the same data as if the mistake had never happened. See
+[docs/results.md](docs/results.md) for how often it does, and when it doesn't.
+
 Design decisions are recorded in [docs/decisions.md](docs/decisions.md).
 
 On Windows, if every test file fails with `Cannot read properties of undefined (reading 'config')`,

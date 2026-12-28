@@ -1,4 +1,4 @@
-import type { Draft, DraftNote } from './classify.js';
+import type { Draft } from './classify.js';
 import type { FoldedRow } from './fold.js';
 import { netChangedColumns } from './fold.js';
 import { cellKey, indexByRow, rowKey, type History } from './snapshot.js';
@@ -14,12 +14,8 @@ interface Origin {
  * that time counts, not only those that hold the exact wrong value: someone may have raised the
  * wrong price by 10% before the copy was made.
  */
-export function classifyCopies(
-  rows: readonly FoldedRow[],
-  history: History,
-): { drafts: Draft[]; notes: DraftNote[] } {
+export function classifyCopies(rows: readonly FoldedRow[], history: History): Draft[] {
   const drafts: Draft[] = [];
-  const notes: DraftNote[] = [];
   const origins = new Map<string, Origin>();
   const ownRows = new Map<string, FoldedRow>();
   for (const row of rows) {
@@ -51,10 +47,9 @@ export function classifyCopies(
         change.id > source.since &&
         change.id < copy.lastWriteId,
     );
-    if (sameValue(now, origin.corrected)) {
-      if (sourceChangedAgain) {
-        notes.push({ reason: 'copy_already_right', table, pk, column });
-      }
+    const matchesOldValue = sameValue(now, origin.corrected);
+    if (matchesOldValue && !sourceChangedAgain && copy.firstWriteId === copy.lastWriteId) {
+      // It was copied from the old value, just before the mistake was saved.
       continue;
     }
     drafts.push({
@@ -62,12 +57,18 @@ export function classifyCopies(
       table,
       pk,
       column,
-      ask: sameValue(now, origin.mistaken) ? 'copied_value' : 'copied_after_change',
-      write: { kind: 'restore_value', table, pk, column, from: now, to: origin.corrected },
+      ask: matchesOldValue
+        ? 'copy_same_as_before'
+        : sameValue(now, origin.mistaken)
+          ? 'copied_value'
+          : 'copied_after_change',
+      write: matchesOldValue
+        ? null
+        : { kind: 'restore_value', table, pk, column, from: now, to: origin.corrected },
       laterBy: [],
     });
   }
-  return { drafts, notes };
+  return drafts;
 }
 
 function copiedRow(table: string, pk: JsonText, changeId: number): FoldedRow {

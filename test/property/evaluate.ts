@@ -1,0 +1,60 @@
+import type { History } from './history.js';
+import { judge, type Judgement } from './judge.js';
+import { STRATEGIES, undoWithBaseline, undoWithUnwind, type Strategy } from './strategies.js';
+import { World } from './world.js';
+
+export type Verdict =
+  /** The operation chosen as the mistake was refused or changed nothing, so nothing can be undone. */
+  | { outcome: 'no_mistake' }
+  | {
+      /**
+       * same: every later operation succeeded or failed alike in both worlds.
+       * diverged: the mistake decided whether some later operation succeeded.
+       */
+      outcome: 'same' | 'diverged';
+      judgements: Record<Strategy, Judgement>;
+    };
+
+/** Two databases: one where the mistake happens and is undone, and one where it never happens. */
+export class Laboratory {
+  readonly #real: World;
+  readonly #ideal: World;
+
+  private constructor(real: World, ideal: World) {
+    this.#real = real;
+    this.#ideal = ideal;
+  }
+
+  static async create(): Promise<Laboratory> {
+    return new Laboratory(await World.create(), await World.create());
+  }
+
+  async close(): Promise<void> {
+    await this.#real.db.drop();
+    await this.#ideal.db.drop();
+  }
+
+  async evaluate(history: History): Promise<Verdict> {
+    const [real, ideal] = await Promise.all([
+      this.#real.play(history, true),
+      this.#ideal.play(history, false),
+    ]);
+    if (real.mistakeId === null) {
+      return { outcome: 'no_mistake' };
+    }
+    const target = await this.#ideal.state();
+    const judgements = {} as Record<Strategy, Judgement>;
+    // Unwind is the only one that really changes the data, so it goes last.
+    for (const strategy of [...STRATEGIES].reverse()) {
+      const { state, questions } =
+        strategy === 'unwind'
+          ? await undoWithUnwind(this.#real, real.mistakeId)
+          : await undoWithBaseline(this.#real, real.mistakeId, strategy);
+      judgements[strategy] = judge(state, target, questions);
+    }
+    const same = real.succeeded.every(
+      (succeeded, i) => i === history.mistake || succeeded === ideal.succeeded[i],
+    );
+    return { outcome: same ? 'same' : 'diverged', judgements };
+  }
+}
