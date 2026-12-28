@@ -101,13 +101,22 @@ describe('a plain value was changed', () => {
     expect(outline(plan)).toEqual(['ask changed_unrecorded products 1 price']);
   });
 
-  it('is only noted if it already has its old value again', () => {
+  it('is asked about if a later change gave it the old value again', () => {
     const plan = planFor({
       changes: [priceMistake],
       laterChanges: [later(2, 2, 'products.price', 1)],
       rows: { products: [{ ...shoe, price: '10' }] },
     });
-    expect(outline(plan)).toEqual(['note already_back products 1 price']);
+    expect(outline(plan)).toEqual(['ask same_as_before products 1 price']);
+    // Both answers would do the same, so there is only one.
+    expect(plan.groups[0]?.options.map(({ value }) => value)).toEqual(['keep']);
+    expect(plan.groups[0]?.title).toContain('priya');
+  });
+
+  it('is asked about if it has the old value again and the log does not say how', () => {
+    const plan = planFor({ changes: [priceMistake], rows: { products: [shoe] } });
+    expect(outline(plan)).toEqual(['ask changed_unrecorded products 1 price']);
+    expect(asks(plan)[0]?.write).toBeNull();
   });
 
   it('is asked about, with no way to restore it, if a unique value was taken', () => {
@@ -261,7 +270,7 @@ describe('a value that others copied was changed', () => {
     expect(outline(plan)).toEqual(['restore_value products 1 price']);
   });
 
-  it('notes a copy that matches the old value after the original was changed again', () => {
+  it('asks about a copy that matches the old value after the original was changed again', () => {
     const plan = planFor({
       changes: [priceMistake],
       laterChanges: [later(3, 2, 'products.price', 1)],
@@ -269,8 +278,20 @@ describe('a value that others copied was changed', () => {
       rows: { products: [{ ...shoe }], orders: [{ ...order, unit_price: '10.00' }] },
     });
     expect(outline(plan)).toEqual([
-      'note already_back products 1 price',
-      'note copy_already_right orders 7 unit_price',
+      'ask same_as_before products 1 price',
+      'ask copy_same_as_before orders 7 unit_price',
+    ]);
+  });
+
+  it('asks about a copy that was itself changed again and now matches the old value', () => {
+    const plan = planFor({
+      changes: [priceMistake],
+      copies: [{ ...copy, lastWriteId: 6 }],
+      rows: { products: [wrongPrice], orders: [{ ...order, unit_price: '10.00' }] },
+    });
+    expect(outline(plan)).toEqual([
+      'restore_value products 1 price',
+      'ask copy_same_as_before orders 7 unit_price',
     ]);
   });
 

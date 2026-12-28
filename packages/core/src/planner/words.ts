@@ -67,6 +67,13 @@ export const QUESTIONS: Record<AskReason, QuestionWords> = {
     explanation: 'Something changed this while Unwind was not watching.',
     ...RESTORE_VALUE,
   },
+  same_as_before: {
+    title: (rows, column, who) =>
+      `${rows}: ${column} was changed later by ${who}, and is the same as before the mistake`,
+    explanation:
+      'If someone typed the right value in, nothing is wrong. If it was worked out from the wrong value, such as 50% off, it may need correcting by hand.',
+    ...RESTORE_VALUE,
+  },
   below_minimum: {
     title: (rows, column) => `${rows}: ${column} would go below its minimum`,
     explanation: 'Some of what the action added has already been used.',
@@ -89,6 +96,14 @@ export const QUESTIONS: Record<AskReason, QuestionWords> = {
       `${rows}: ${column} was copied after the wrong value had changed again`,
     explanation:
       'The copied value is not the original mistake, but it may be based on it. Check a few before you decide.',
+    keep: 'Leave them as they are',
+    restore: 'Change them to the value from before the mistake',
+  },
+  copy_same_as_before: {
+    title: (rows, column) =>
+      `${rows}: ${column} is the same as before the mistake, but may be based on the wrong value`,
+    explanation:
+      'It was copied after the mistake, and the original or the copy was changed again. If it is wrong, it needs correcting by hand.',
     keep: 'Leave them as they are',
     restore: 'Change them to the value from before the mistake',
   },
@@ -164,13 +179,8 @@ export function optionLabels(
 }
 
 export const NOTES: Record<NoteReason, (rows: string, column: string) => string> = {
-  already_back: (rows, column) =>
-    column
-      ? `${rows}: ${column} already has its old value again`
-      : `${rows} already back, nothing to do`,
+  already_back: (rows) => `${rows} already back, nothing to do`,
   already_deleted: (rows) => `${rows} added by the action, already deleted since`,
-  copy_already_right: (rows, column) =>
-    `${rows}: ${column} was copied later and matches the value from before the mistake`,
   deleted_later: (rows) => `${rows} deleted since, so there is no value to put back`,
   key_changed_later: (rows) => `${rows} left alone, because the row's key was changed later`,
   not_tracked: (rows) => `${rows} left alone, because the table is no longer tracked`,

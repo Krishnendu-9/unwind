@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { classify, type Classified, type Draft, type DraftNote } from './classify.js';
+import { classify, type Classified, type Draft } from './classify.js';
 import { arrange, probesFor, settle, type Ordered, type Settled } from './conflicts.js';
 import { classifyCopies } from './copies.js';
 import { foldChanges, netChangedColumns, type FoldedRow } from './fold.js';
@@ -37,13 +37,13 @@ export function planUndo(snapshot: Snapshot): Plan {
   if (snapshot.undone.chain.length > 0) {
     return alreadyUndone(snapshot);
   }
-  const { rows, classified, settled, copyAsks, copyNotes } = decide(snapshot);
+  const { rows, classified, settled, copyAsks } = decide(snapshot);
   const writes = settled.ordered.map(toWriteItem);
   const { asks, groups } = groupQuestions(
     [...classified.drafts.filter(({ ask }) => ask !== null), ...copyAsks],
     snapshot,
   );
-  const notes = [...classified.notes, ...copyNotes].map((note) => ({
+  const notes = classified.notes.map((note) => ({
     kind: 'note' as const,
     id: itemId('note', note.table, note.pk, note.column),
     ...note,
@@ -76,7 +76,6 @@ interface Decided {
   classified: Classified;
   settled: Settled;
   copyAsks: Draft[];
-  copyNotes: DraftNote[];
 }
 
 function decide(snapshot: Snapshot): Decided {
@@ -87,11 +86,10 @@ function decide(snapshot: Snapshot): Decided {
   const decided = new Set(
     classified.drafts.map(({ table, pk, column }) => cellKey(table, pk, column ?? '')),
   );
-  const copies = classifyCopies(rows, snapshot);
-  const copyAsks = copies.drafts.filter(
+  const copyAsks = classifyCopies(rows, snapshot).filter(
     ({ table, pk, column }) => !decided.has(cellKey(table, pk, column ?? '')),
   );
-  return { rows, classified, settled, copyAsks, copyNotes: copies.notes };
+  return { rows, classified, settled, copyAsks };
 }
 
 function assemble(
@@ -153,7 +151,7 @@ export interface LateCopy {
  */
 export function findLateCopies(snapshot: Snapshot): LateCopy[] {
   const planned = new Set(snapshot.undone.plannedItems);
-  return classifyCopies(foldChanges(snapshot.changes), snapshot).drafts.flatMap(
+  return classifyCopies(foldChanges(snapshot.changes), snapshot).flatMap(
     ({ ask, table, pk, column = '' }) =>
       ask === 'copied_value' && !planned.has(itemId('ask', table, pk, column))
         ? [{ table, pk, column }]

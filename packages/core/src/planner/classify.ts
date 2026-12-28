@@ -144,8 +144,14 @@ function classifyUpdate(context: RowContext, before: Cells, after: Cells): void 
     } else if (rule?.kind === 'counter') {
       classifyCounter(context, draft, rule, { column, from, to, now });
     } else if (sameValue(now, to)) {
-      result.drafts.pop();
-      result.notes.push({ reason: 'already_back', table: row.table, pk: row.currentPk, column });
+      // The value is back, but that doesn't make it right: a price doubled by mistake and then halved
+      // on purpose should be half of the old one. There is nothing to write, only something to check.
+      draft.ask =
+        draft.laterBy.length > 0
+          ? 'same_as_before'
+          : context.outdated
+            ? 'schema_changed'
+            : 'changed_unrecorded';
     } else {
       draft.write = {
         kind: 'restore_value',
