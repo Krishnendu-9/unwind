@@ -1,10 +1,9 @@
 import { parseArgs } from 'node:util';
-import { InvalidAnswersError } from '@unwind/core';
+import { describeError, InvalidAnswersError } from '@unwind/core';
 import pg from 'pg';
 import { UsageError } from './args.js';
 import { EXIT, Flags, type Command, type Io } from './command.js';
 import { COMMANDS } from './commands.js';
-import { describeError } from './errors.js';
 
 const width = Math.max(...[...COMMANDS.keys()].map((name) => name.length));
 

@@ -34,5 +34,9 @@ jobs:
       - run: npm run build
       # The tests run the source, so this checks that the built program starts.
       - run: npx unwind --help
+      # The page is served without a database. Only its data needs one.
+      - run: |
+          PGHOST=localhost UNWIND_ADMIN_TOKEN=only-for-this-check npx unwind serve &
+          curl -sS --fail --retry 30 --retry-delay 1 --retry-connrefused http://127.0.0.1:4680/ | grep 'id="root"'
       # Testcontainers uses the Docker engine that is already on the runner.
       - run: npm test

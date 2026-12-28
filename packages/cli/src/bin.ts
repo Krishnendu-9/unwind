@@ -24,6 +24,14 @@ const io: Io = {
   user: userName(),
   out: (text) => process.stdout.write(text),
   err: (text) => process.stderr.write(text),
+  untilStopped: () =>
+    new Promise((resolve) => {
+      for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+        process.once(signal, () => {
+          resolve();
+        });
+      }
+    }),
   ...(process.stdin.isTTY && process.stdout.isTTY
     ? { ask: askAt(process.stdin, process.stdout) }
     : {}),

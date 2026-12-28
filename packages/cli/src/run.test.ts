@@ -12,6 +12,7 @@ async function unwind(
     user: 'tester',
     out: (text) => (out += text),
     err: (text) => (err += text),
+    untilStopped: () => Promise.resolve(),
   });
   return { code, out, err };
 }
