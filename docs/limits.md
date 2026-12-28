@@ -25,3 +25,11 @@ What Unwind cannot see or does not support. This list grows as each part is buil
 ## Copying a database
 
 - After restoring a dump on another server, run `track` again for each table. Until then, writes to those tables fail with an error.
+
+## What a preview can't know
+
+- Whether a later change to a counter added an amount or typed in a new total. Unwind assumes it added or subtracted, and says so.
+- Copies that no rule describes. The preview names the changed columns that no rule mentions.
+- Copies whose own primary key was changed afterwards.
+- Values worked out by a formula, such as a total, unless a rule covers them.
+- Whether an expression index, a partial unique index, an exclusion constraint or a check constraint would refuse an old value. The first three are named in the preview. If any constraint is broken, the undo is meant to stop without changing anything.

@@ -101,3 +101,65 @@ Each entry says what was chosen, what else was considered, and why.
 
 **Chosen:** `runAction` checks PostgreSQL's reply to `COMMIT`. **Alternative:** assume that no error means success.
 **Why:** if a statement failed and the app swallowed the error, PostgreSQL rolls everything back and reports no error.
+
+## Phase 2: planning an undo
+
+### 20. The planner is a pure function
+
+**Chosen:** a loader reads everything into one snapshot, and `planUndo(snapshot)` decides without touching the database. **Alternative:** let the planner query as it goes.
+**Why:** the same snapshot always gives the same plan, so every rule can be tested in milliseconds. When the planner needs another fact, such as "is this email taken?", it lists the question and the loader looks up the answer.
+
+### 21. Keep values as text, and calculate with exact decimals (open question 3)
+
+**Chosen:** values stay as the JSON text PostgreSQL wrote, and `10.00` equals `10` when compared. **Alternative:** ordinary JavaScript numbers.
+**Why:** JavaScript can't hold a large id or `0.1 + 0.2` exactly. A tiny rounding error in someone's balance is still an error.
+
+### 22. Ask about every copy made while the value was wrong (open question 4)
+
+**Chosen:** ask about all copies written after the mistake, not only those with the exact wrong value. Copies of copies are followed too. **Alternative:** match the exact wrong value.
+**Why:** if someone raises the wrong price by 10% before an order copies it, an exact match misses that order. The cost is some extra questions, but they come as one group.
+
+### 23. How several changes to one row are combined (open question 5)
+
+**Chosen:** take the first old row and the last new row of the action. If the logged changes don't follow on from each other, leave the row alone and say so. **Alternative:** undo each change separately, in reverse.
+**Why:** only the overall effect matters, and undoing it once is simpler to explain and check.
+
+### 24. The default answer always changes nothing (open question 6)
+
+**Chosen:** `keep`, for every kind of question. **Alternative:** a different default for each kind.
+**Why:** someone who presses Enter without reading can't lose later work.
+
+### 25. Order writes by what depends on what
+
+**Chosen:** sort the writes by their real dependencies. **Alternative:** a fixed order, such as deletes, then inserts, then updates.
+**Why:** any fixed order fails in some case. If the mistake added a product and moved orders to it, the orders must move back before the product can go. Rows that depend on each other in a circle become a question, unless the database can delay its checks.
+
+### 26. When undoing is impossible, offer only "keep"
+
+**Chosen:** if an email has been reused or a parent row is gone, show the question with one answer and say what is in the way. **Alternative:** offer a choice that would fail.
+**Why:** the person learns what to fix first. One blocked row also blocks the rows that need it, so orders never come back without their customer.
+
+### 27. Reverse counters by the difference, and state the assumption
+
+**Chosen:** subtract what the mistake added, whatever happened since. If the counter changed later, the preview says it assumes those changes added or subtracted. **Alternative:** ask every time a counter changed later.
+**Why:** the log can't tell "sold 10" from "counted the shelf and typed 90". Asking every time would make counters useless on a busy shop.
+
+### 28. A sale during the preview doesn't make it out of date
+
+**Chosen:** the plan's fingerprint covers every decision, but not a counter's current value. **Alternative:** include it.
+**Why:** the difference is still right after another sale. If the sale would push the result below the minimum, the decision changes, and so does the fingerprint.
+
+### 29. Leave external columns alone
+
+**Chosen:** never restore a column such as `welcome_sent_at`, and warn instead. **Alternative:** put the old value back.
+**Why:** the email was sent. Clearing the date would make the data wrong, and might make the app send it again.
+
+### 30. Note values that already match, without asking
+
+**Chosen:** if a later change left the value equal to the one before the mistake, mention it but don't ask. **Alternative:** ask anyway.
+**Why:** both answers would do the same thing. It could still hide a rare case: doubled by mistake, then halved on purpose. Phase 5 will measure how often that matters.
+
+### 31. Show a few rows for each question (open question 7)
+
+**Chosen:** the first three rows and a count, with an option to show all. **Alternative:** always list everything.
+**Why:** 20,000 lines can't be read, and the group is what gets decided.
