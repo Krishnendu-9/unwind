@@ -4,13 +4,15 @@
     "noEmit": true,
     "paths": {
       "@unwind/core": ["./packages/core/src/index.ts"],
-      "@unwind/server": ["./packages/server/src/index.ts"]
+      "@unwind/server": ["./packages/server/src/index.ts"],
+      "@unwind/demo": ["./demo/src/index.ts"]
     }
   },
   "include": [
     "packages/core/src",
     "packages/cli/src",
     "packages/server/src",
+    "demo/src",
     "test",
     "vitest.config.ts"
   ]

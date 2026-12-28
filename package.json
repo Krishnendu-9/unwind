@@ -10,7 +10,8 @@
     "packages/core",
     "packages/web",
     "packages/server",
-    "packages/cli"
+    "packages/cli",
+    "demo"
   ],
   "scripts": {
     "build": "npm run build --workspaces",
@@ -27,8 +28,7 @@
     "measure": "vitest run --project measure",
     "bench": "vitest run --project bench",
     "db:up": "docker compose -f demo/docker-compose.yml up -d --wait",
-    "db:down": "docker compose -f demo/docker-compose.yml down",
-    "demo:mistake": "node demo/mistake.js"
+    "db:down": "docker compose -f demo/docker-compose.yml down"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

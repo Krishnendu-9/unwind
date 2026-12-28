@@ -1,0 +1,104 @@
+:root {
+  color-scheme: light dark;
+  --card: light-dark(#fff, #26211b);
+  --line: light-dark(#e0d8cc, #453d33);
+  --main: light-dark(#8a4b14, #f0b070);
+  font:
+    1rem/1.5 system-ui,
+    sans-serif;
+  background: light-dark(#faf6f0, #1a1612);
+}
+
+main {
+  max-width: 64rem;
+  margin: 0 auto;
+  padding: 1rem;
+}
+
+h1 {
+  margin: 0;
+}
+
+h2 {
+  font-size: 1.1rem;
+  margin: 0 0 0.5rem;
+}
+
+section {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 0.6rem;
+  padding: 1rem;
+}
+
+.desks,
+.tables {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
+  gap: 1rem;
+  margin-top: 1rem;
+}
+
+.desks form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.75rem 0;
+}
+
+a {
+  color: var(--main);
+}
+
+code {
+  user-select: all;
+  padding: 0.1rem 0.4rem;
+  background: light-dark(#f0e8dc, #3a332a);
+  border-radius: 0.3rem;
+}
+
+input,
+select,
+button {
+  font: inherit;
+  padding: 0.3rem 0.5rem;
+  max-width: 100%;
+}
+
+button {
+  font-weight: 600;
+  color: light-dark(#fff, #2a1a08);
+  background: var(--main);
+  border: 1px solid var(--main);
+  border-radius: 0.4rem;
+  cursor: pointer;
+}
+
+.quiet {
+  color: var(--main);
+  background: transparent;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+th,
+td {
+  text-align: left;
+  padding: 0.3rem 0.5rem 0.3rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.notice {
+  padding: 0.6rem 1rem;
+  background: light-dark(#e6f3e6, #1f3322);
+  border-left: 4px solid light-dark(#3a8a3f, #7cc981);
+}
+
+.problem {
+  background: light-dark(#fff0e0, #3a2712);
+  border-left-color: light-dark(#c77700, #e0a040);
+}

@@ -40,3 +40,16 @@ jobs:
           curl -sS --fail --retry 30 --retry-delay 1 --retry-connrefused http://127.0.0.1:4680/ | grep 'id="root"'
       # Testcontainers uses the Docker engine that is already on the runner.
       - run: npm test
+
+  demo:
+    name: Demo
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      # The same command as in the README.
+      - run: docker compose up --build --wait
+      - run: curl -sS --fail http://localhost:4680/ | grep 'id="root"'
+      - run: curl -sS --fail http://localhost:4681/ | grep 'Red shoe'
+      - if: failure()
+        run: docker compose logs

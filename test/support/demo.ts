@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { install, track } from '@unwind/core';
-import type pg from 'pg';
+import pg from 'pg';
 import { createTestDatabase, type TestDatabase } from './database.js';
 
 /** Creates the demo shop from demo/, with its tables tracked and its rules approved. */
@@ -21,4 +21,12 @@ export async function trackShop(pool: pg.Pool): Promise<void> {
     await track(pool, table);
   }
   await pool.query(await readFile('demo/rules.sql', 'utf8'));
+}
+
+/** Connects to a database as one of the users from demo/roles.sql. */
+export function connectAs({ url }: TestDatabase, name: string): pg.Pool {
+  const address = new URL(url);
+  address.username = name;
+  address.password = name;
+  return new pg.Pool({ connectionString: address.href });
 }
