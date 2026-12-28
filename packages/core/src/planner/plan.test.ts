@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { AskItem, Plan } from './plan-types.js';
 import { InvalidAnswersError } from './conflicts.js';
 import { planUndo, writesToApply } from './plan.js';
+import type { Refusal } from './snapshot.js';
 import {
   action,
   change,
@@ -732,6 +733,35 @@ describe('a row that depends on a question', () => {
   it('cannot be restored alone', () => {
     expect(() => writesToApply(snapshot(input), new Set([orderAsk]))).toThrow(InvalidAnswersError);
     expect(writesToApply(snapshot(input), new Set([customerAsk])).writes).toHaveLength(1);
+  });
+});
+
+describe('attempts that were refused later', () => {
+  const at = '2026-12-28T12:00:00Z';
+  const refusal = (label: string, reason: string | null = null): Refusal => ({
+    label,
+    reason,
+    actor: 'shop',
+    at,
+  });
+  const base = { changes: [priceMistake], rows: { products: [shoe] } };
+  const warn = (refusals: Refusal[]): string | undefined =>
+    planFor({ ...base, refusals }).warnings.find(({ kind }) => kind === 'refused')?.message;
+
+  it('are counted, the most frequent first, and the rest is only numbered', () => {
+    expect(warn([])).toBeUndefined();
+    expect(warn([refusal('Order', 'no stock')])).toContain(
+      '1 attempt involving the same rows was refused later, and this action may be the reason: Order (no stock).',
+    );
+    expect(warn(['A', 'B', 'C', 'C', 'D', 'E'].map((label) => refusal(label)))).toContain(
+      '6 attempts involving the same rows were refused later, and this action may be the reason: C, 2 times; A; B; and 2 more.',
+    );
+  });
+
+  it('do not change the fingerprint', () => {
+    expect(planFor({ ...base, refusals: [refusal('Order')] }).fingerprint).toBe(
+      planFor(base).fingerprint,
+    );
   });
 });
 

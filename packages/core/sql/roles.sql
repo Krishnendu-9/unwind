@@ -4,7 +4,7 @@ do $$
 declare
   v_role text;
 begin
-  foreach v_role in array array['unwind_owner', 'unwind_operator', 'unwind_ai'] loop
+  foreach v_role in array array['unwind_owner', 'unwind_operator', 'unwind_app', 'unwind_ai'] loop
     if not exists (select from pg_roles where rolname = v_role) then
       begin
         execute format('create role %I nologin', v_role);
