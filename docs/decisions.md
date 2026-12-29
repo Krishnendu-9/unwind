@@ -475,3 +475,35 @@ Each entry says what was chosen, what else was considered, and why.
 
 **Chosen:** `.dockerignore` leaves out everything except the few folders the demo needs. **Alternative:** name what to leave out.
 **Why:** a new private file would otherwise end up in the image until somebody remembers to add it to the list.
+
+## Phase 11: suggestions by AI
+
+### 91. Measure first, build later
+
+**Chosen:** test whether a model finds the links before writing the feature, with pass marks that are committed before the run. **Alternative:** build it, then see how well it works.
+**Why:** once a feature exists, any score looks good enough. This way "no AI here" stays a possible result.
+
+### 92. Too many wrong suggestions fail the test too
+
+**Chosen:** with 24 or more links found but more than 10 wrong suggestions, people still write the rules. **Alternative:** look only at how many were found.
+**Why:** somebody has to read every suggestion. If too many are wrong, they stop reading carefully, and then a wrong rule gets approved.
+
+### 93. A copy counts only with the right way to its source
+
+**Chosen:** the model must also name the column that leads to the original row. **Alternative:** accept the right pair of columns.
+**Why:** a transfer points to two accounts. With the wrong one, the rule would correct the wrong rows, so it is worse than no rule.
+
+### 94. One question for each schema, one time
+
+**Chosen:** answers are saved as they arrive, and a saved answer is never asked for again. The model, its settings and the words are fixed, and no other model steps in if it refuses. **Alternative:** ask several times and take the average or the best.
+**Why:** repeating until the score is right would make the pass marks worthless. The price is that luck plays a part, because the same question can get a different answer.
+
+### 95. Check the answer key with Unwind itself
+
+**Chosen:** a test creates all ten schemas in PostgreSQL and adds each of the 30 links as a rule. **Alternative:** check the key by reading it.
+**Why:** a mistake in the key would count right answers as wrong. The database finds wrong names and types. It can't tell whether a link makes sense, so a person still has to read the key.
+
+### 96. Use a model with a free tier
+
+**Chosen:** Google's Gemini Helium, called with Node's own `fetch`. The test was first written for Claude Opus 5.6 and was changed before any question was asked. **Alternative:** pay for a run with the first choice.
+**Why:** anyone can repeat the test without paying, and no package is needed for one request. The score says something about this model only. The pass marks didn't change with it.

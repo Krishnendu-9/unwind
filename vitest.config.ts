@@ -18,7 +18,11 @@ export default defineConfig({
         resolve,
         test: {
           name: 'unit',
-          include: ['packages/*/src/**/*.test.ts', 'test/bench/**/*.test.ts'],
+          include: [
+            'packages/*/src/**/*.test.ts',
+            'test/bench/**/*.test.ts',
+            'test/links/**/*.test.ts',
+          ],
         },
       },
       {
@@ -80,6 +84,14 @@ export default defineConfig({
           include: ['test/bench/**/*.measure.ts'],
           testTimeout: 1_800_000,
           hookTimeout: 60_000,
+        },
+      },
+      {
+        // Only runs through `npm run links`. It asks an AI model over the internet.
+        test: {
+          name: 'links',
+          include: ['test/links/**/*.measure.ts'],
+          testTimeout: 1_800_000,
         },
       },
     ],

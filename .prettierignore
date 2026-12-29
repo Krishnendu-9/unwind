@@ -3,3 +3,5 @@ coverage/
 dev_docs/
 .claude/
 package-lock.json
+# Saved answers of the AI model, kept exactly as they came
+test/links/answers.json
