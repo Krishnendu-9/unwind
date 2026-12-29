@@ -507,3 +507,33 @@ Each entry says what was chosen, what else was considered, and why.
 
 **Chosen:** Google's Gemini Helium, called with Node's own `fetch`. The test was first written for Claude Opus 5.6 and was changed before any question was asked. **Alternative:** pay for a run with the first choice.
 **Why:** anyone can repeat the test without paying, and no package is needed for one request. The score says something about this model only. The pass marks didn't change with it.
+
+### 97. Ask in the product exactly what was tested
+
+**Chosen:** the command uses the same model, settings and words as the test, and describes tables in the same form. Tests fail if the question or the form changes. **Alternative:** improve the question now that the test is over.
+**Why:** the score is only worth something for what was measured. Changing the question means running the test again.
+
+### 98. Show what is sent, and ask first
+
+**Chosen:** the command prints the whole text and waits for a yes. Default values and formulas are left out, because they can hold real values. **Alternative:** explain it in the documentation only.
+**Why:** names of tables can be confidential, and with a free key people at Google may read them. A script can skip the question with `--yes`.
+
+### 99. Store suggestions as a role that can do nothing else
+
+**Chosen:** the command switches to `unwind_ai` to store them. That role may only insert rules that are marked as suggested by AI. **Alternative:** store them with the user's own rights and set the status in the code.
+**Why:** a fault in our code then can't approve a rule, because the database refuses it. `unwind init` allows the switch, so a database that was set up earlier needs it once more.
+
+### 100. Check a suggestion before storing it
+
+**Chosen:** a suggestion that doesn't fit the tables is shown with the reason and not stored. If foreign keys join two tables, the way between them must be one of those. **Alternative:** store everything and let the approval refuse it, as decision 62 already does.
+**Why:** people should only have to read what could be true. Without the second check, any number could pass as the way to another table's id.
+
+### 101. Don't suggest again what a person decided
+
+**Chosen:** leave out links that were suggested, approved or rejected before, and columns that already have an approved rule. **Alternative:** show the model's full answer every time.
+**Why:** the same rejected suggestion on every run teaches people to stop reading. Whoever changes their mind can still approve a rejected rule by its number.
+
+### 102. Keep AI in a package of its own
+
+**Chosen:** `packages/ai` holds the question and the request, and only the command line uses it. The core describes tables and stores suggestions without knowing who makes them. **Alternative:** put it in the core.
+**Why:** nobody who undoes a mistake, runs the web page or uses the core as a library can ask a model by accident.

@@ -139,6 +139,25 @@ await recordRefusal(pool, {
 Other languages can call the SQL function `unwind.record_refusal`. Allow the app's database user to
 report with `grant unwind_app to shop_app;`. It can't read or change the log.
 
+### Let AI suggest the rules
+
+This is optional, and the only place where Unwind uses AI. With many tables, copies and counters are
+easy to overlook. A model can look for them. It needs a
+[key for Google Gemini](https://aistudio.google.com/apikey), and a free one is enough:
+
+```powershell
+$env:GEMINI_API_KEY = 'your key'
+npx unwind rules suggest        # shows what it would send, and asks first
+npx unwind rules approve 5      # after you have checked suggestion 5
+```
+
+It sends the names, types and keys of the tracked tables, and never their data. With a free key,
+Google may use what is sent, and people may read it. Name tables after the command to send only those.
+
+A suggestion does nothing until a person approves it, and AI never decides anything during an undo. In
+[a small test](docs/results.md#can-an-ai-find-the-copies-and-counters) it found all 30 links in ten
+tidy, made-up schemas. Expect it to do worse on a real database.
+
 ### Looking after the log
 
 `prune` deletes old actions from the log, and `forget` erases one row's data from it. Every command

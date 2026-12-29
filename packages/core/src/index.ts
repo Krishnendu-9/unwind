@@ -51,6 +51,13 @@ export {
   UnsupportedServerError,
 } from './server-version.js';
 export {
+  describeTables,
+  saveSuggestions,
+  type DescribedTable,
+  type SuggestedLinks,
+  type SuggestionResult,
+} from './suggestions.js';
+export {
   findSchemaDrift,
   runMigration,
   track,

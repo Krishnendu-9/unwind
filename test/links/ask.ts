@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import type { Reply } from './gemini.js';
+import type { Reply } from '../../packages/ai/src/gemini.js';
+import { question, type Question } from '../../packages/ai/src/question.js';
 import { readSchema, SCHEMAS, type Links, type SchemaName } from './key.js';
-import { question, type Question } from './question.js';
 
 /** How often a schema is asked about if no complete answer comes back. */
 const TRIES = 3;

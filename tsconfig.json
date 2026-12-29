@@ -3,12 +3,14 @@
   "compilerOptions": {
     "noEmit": true,
     "paths": {
+      "@unwind/ai": ["./packages/ai/src/index.ts"],
       "@unwind/core": ["./packages/core/src/index.ts"],
       "@unwind/server": ["./packages/server/src/index.ts"],
       "@unwind/demo": ["./demo/src/index.ts"]
     }
   },
   "include": [
+    "packages/ai/src",
     "packages/core/src",
     "packages/cli/src",
     "packages/server/src",

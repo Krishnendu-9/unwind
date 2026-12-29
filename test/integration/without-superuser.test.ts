@@ -1,5 +1,12 @@
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
-import { findSchemaDrift, install, runMigration, track } from '@unwind/core';
+import {
+  describeTables,
+  findSchemaDrift,
+  install,
+  runMigration,
+  saveSuggestions,
+  track,
+} from '@unwind/core';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { readChanges, readTargets, readVersion } from '../support/log.js';
@@ -60,6 +67,13 @@ describe('installing without a superuser', () => {
   it('supports runMigration', async () => {
     await runMigration(pool, ['item'], (tx) => tx.query('alter table item drop column note'));
     expect(await findSchemaDrift(pool)).toEqual([]);
+  });
+
+  it('can store suggestions', async () => {
+    const tables = await describeTables(pool);
+    const counters = [{ table: 'item', column: 'price', reason: 'For this test' }];
+    const { added } = await saveSuggestions(pool, tables, { copies: [], counters }, { by: 'test' });
+    expect(added).toMatchObject([{ column: 'price', status: 'suggested', origin: 'ai' }]);
   });
 
   it('notices renamed and dropped tables', async () => {

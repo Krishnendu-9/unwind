@@ -22,6 +22,7 @@ How Unwind works, from a change in a table to an undo. The reasons behind each c
 | [cli](../packages/cli/src)             | The `unwind` command                                         |
 | [server](../packages/server/README.md) | The HTTP API                                                 |
 | [web](../packages/web/README.md)       | The web page                                                 |
+| [ai](../packages/ai/README.md)         | Asks a model for rule suggestions. Only the command uses it  |
 | [demo](../demo/README.md)              | The made-up shop                                             |
 
 ## Recording
@@ -66,6 +67,11 @@ themselves, and `external` for what stands for something outside, such as a sent
 between tables need no rule, because PostgreSQL knows them. The preview names changed columns that no
 rule mentions.
 
+**Suggested rules.** `unwind rules suggest` can ask an AI model for copies and counters. It sees names,
+types and keys, and never data. Its answer is checked like any new rule and stored by the role
+`unwind_ai`, which can add suggestions and do nothing else. The loader only reads approved rules, so
+the planner never sees a suggestion.
+
 **Questions** come in groups: "12 orders copied the wrong value" is one question. The default answer
 always leaves the data as it is.
 
@@ -94,7 +100,7 @@ An undo is an action like any other. It is in the log, and it can be undone too.
 | `unwind_owner`    | Owns the log and the triggers                                                     |
 | `unwind_operator` | Read the log, preview, undo and manage rules. It can't edit or delete log entries |
 | `unwind_app`      | Report what the app refused, and nothing else                                     |
-| `unwind_ai`       | Suggest rules, which do nothing until a person approves them. Nothing uses it yet |
+| `unwind_ai`       | Suggest rules, which do nothing until a person approves them                      |
 
 The app itself needs no role. Its changes are recorded by the triggers, and it can't read or change
 the log. To undo something, a user also needs the right to change the app's tables.

@@ -4,6 +4,7 @@ import { defineConfig } from 'vitest/config';
 // Tests run against the TypeScript source, so they never see a stale build.
 const resolve = {
   alias: {
+    '@unwind/ai': fileURLToPath(new URL('./packages/ai/src/index.ts', import.meta.url)),
     '@unwind/core': fileURLToPath(new URL('./packages/core/src/index.ts', import.meta.url)),
     '@unwind/demo': fileURLToPath(new URL('./demo/src/index.ts', import.meta.url)),
     '@unwind/server': fileURLToPath(new URL('./packages/server/src/index.ts', import.meta.url)),
