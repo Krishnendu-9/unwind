@@ -10,7 +10,7 @@ without it. Afterwards the two are compared value by value.
 | `strategies.ts`             | Unwind, and the two simpler tools it is compared with                                             |
 | `judge.ts`                  | Compares the two worlds and finds hidden errors                                                   |
 | `counterfactual.test.ts`    | Part of `npm test`: random histories with a new seed each time, and histories with a known answer |
-| `net-changes.test.ts`       | Part of `npm test`: the planner and the database agree on what an action did to each row          |
+| `net-changes.test.ts`       | Part of `npm test`: the planner and the database agree on each row, and only old rows come back   |
 | `counterfactual.measure.ts` | `npm run measure`: 10,000 histories from a fixed seed. Writes the numbers into `docs/results.md`  |
 
 When a random history fails, the output shows the shortest version of it that still fails, and the
