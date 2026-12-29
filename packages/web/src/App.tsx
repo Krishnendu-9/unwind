@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActionListPage } from './ActionListPage.js';
-import { createApi, type Session } from './api.js';
+import { createApi, WRONG_TOKEN, type Session } from './api.js';
 import { PreviewPage } from './PreviewPage.js';
 import { SignInPage } from './SignInPage.js';
 
-const KEY = 'unwind-session';
+const KEY = 'unwind-account';
 
 function savedSession(): Session | undefined {
   const saved = sessionStorage.getItem(KEY);
@@ -51,7 +51,7 @@ export function App(): React.JSX.Element {
   if (!session || !api) {
     return (
       <SignInPage
-        refused={refused}
+        problem={refused ? WRONG_TOKEN : undefined}
         onSignIn={(next) => {
           sessionStorage.setItem(KEY, JSON.stringify(next));
           setRefused(false);
@@ -60,12 +60,13 @@ export function App(): React.JSX.Element {
       />
     );
   }
+  const mayUndo = session.role !== 'viewer';
   return (
     <>
       <header>
         <a href="#/">Unwind</a>
         <span>
-          {session.name}{' '}
+          {session.name} ({session.role}){' '}
           <button type="button" className="quiet" onClick={signOut}>
             Sign out
           </button>
@@ -73,9 +74,9 @@ export function App(): React.JSX.Element {
       </header>
       <main>
         {actionId === undefined ? (
-          <ActionListPage api={api} />
+          <ActionListPage api={api} mayUndo={mayUndo} />
         ) : (
-          <PreviewPage key={actionId} api={api} id={actionId} />
+          <PreviewPage key={actionId} api={api} id={actionId} mayUndo={mayUndo} />
         )}
       </main>
     </>

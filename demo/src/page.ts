@@ -49,7 +49,7 @@ export function shopPage(input: PageInput): string {
               <li>Two customers order a red shoe at the wrong price. Press <b>Order</b> twice.</li>
               <li>
                 Open <a href="${unwindUrl}" target="_blank" rel="noopener">Unwind</a> and undo what
-                Rahul did. Sign in with any name and the access token <code>${token}</code>.
+                Rahul did. Sign in with the access token <code>${token}</code>.
               </li>
               <li>
                 Come back here and reload the page. The orders and Priya’s price are still there.

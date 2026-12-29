@@ -1,25 +1,37 @@
 import {
+  addAccount,
   addRule,
   approveRule,
   describeError,
+  distrustCode,
   doctor,
   forget,
   getAction,
   install,
+  listAccounts,
   listActions,
+  listAppCode,
   listRules,
+  printable,
   prune,
   rejectRule,
+  removeAccount,
+  renderAccounts,
   renderAction,
   renderActions,
   renderDoctor,
   renderRules,
+  ROLES,
+  scrub,
   track,
+  trustCode,
   untrack,
+  visibleCode,
   type NewRule,
 } from '@unwind/core';
 import { parseColumn, parseCopy, parseDuration, parseId, parseKey, UsageError } from './args.js';
 import { confirm, EXIT, type Command, type Context, type Flags } from './command.js';
+import { sealCommand, verifyCommand } from './seal.js';
 import { serveCommand } from './serve.js';
 import { suggest } from './suggest.js';
 import { applyCommand, planCommand } from './undo.js';
@@ -55,7 +67,7 @@ const trackCommand: Command = {
     const options = flags.has('allow-truncate') ? { allowTruncate: true } : {};
     return forEachTable(tables, async ({ pool, out }, table) => {
       await track(pool, table, options);
-      out(`Tracking ${table}\n`);
+      out(`Tracking ${printable(table)}\n`);
     });
   },
 };
@@ -66,7 +78,7 @@ const untrackCommand: Command = {
   prepare: (tables) =>
     forEachTable(tables, async ({ pool, out }, table) => {
       await untrack(pool, table);
-      out(`No longer tracking ${table}\n`);
+      out(`No longer tracking ${printable(table)}\n`);
     }),
 };
 
@@ -146,6 +158,8 @@ const rules: Command = {
       It changes by itself and never matters
   add external customers.welcome_sent_at
       It stands for something outside the database, such as an email
+  add redact users.password_hash
+      Its values are kept out of the log, so an undo can't put them back
   suggest [<table>...] [--yes]
       Ask an AI model which columns are copies and counters. It gets names, types and
       keys, never data, and you see them first. Nothing is used until you approve it`,
@@ -166,6 +180,14 @@ const rules: Command = {
             ...(user === undefined ? {} : { createdBy: user }),
           });
           out(`Added rule ${id}\n`);
+          if (rule.kind === 'redact') {
+            const { changes } = await scrub(pool, rule.table, rule.column, { dryRun: true });
+            if (changes > 0) {
+              out(
+                `${counted(changes, 'older entry', 'older entries')} in the log still ${changes === 1 ? 'holds' : 'hold'} its values. To take them out, run: unwind scrub ${args[1] ?? ''}\n`,
+              );
+            }
+          }
           return EXIT.ok;
         };
       }
@@ -208,9 +230,10 @@ function parseRule([kind, ...args]: readonly string[], flags: Flags): NewRule {
       return { kind, ...parseColumn(name), ...(min === undefined ? {} : { minValue: min }) };
     case 'ignore':
     case 'external':
+    case 'redact':
       return { kind, ...parseColumn(name) };
     default:
-      throw new UsageError('A rule is a counter, copy, ignore or external');
+      throw new UsageError('A rule is a counter, copy, ignore, external or redact');
   }
 }
 
@@ -283,7 +306,9 @@ const forgetCommand: Command = {
           `The row is still in ${table}. When it changes or is deleted, its data is recorded again. Delete it there first, then run this again.`,
         );
       }
-      const related = Object.entries(done.related).map(([name, rows]) => `${name} (${rows})`);
+      const related = Object.entries(done.related).map(
+        ([name, rows]) => `${printable(name)} (${rows})`,
+      );
       if (related.length > 0) {
         lines.push(`The log still has rows that belong to it: ${related.join(', ')}.`);
       }
@@ -292,6 +317,159 @@ const forgetCommand: Command = {
         '',
       );
       out(lines.join('\n'));
+      return EXIT.ok;
+    };
+  },
+};
+
+const scrubCommand: Command = {
+  usage: 'scrub <table>.<column> [--yes]',
+  summary: "Take a column's values out of the log, such as password hashes",
+  help: `  First keep new values out: unwind rules add redact <table>.<column>
+  An undo of older actions can't put these values back after this.`,
+  options: { yes: { type: 'boolean' } },
+  prepare: ([name = '', ...rest], flags) => {
+    noMore(rest);
+    const { table, column } = parseColumn(name);
+    return async (context) => {
+      const { pool, out } = context;
+      const { changes, undoPlans } = await scrub(pool, table, column, { dryRun: true });
+      if (changes === 0 && undoPlans === 0) {
+        out('The log has nothing to take out.\n');
+        return EXIT.ok;
+      }
+      out(
+        `${counted(changes, 'entry', 'entries')} in the log and ${counted(undoPlans, 'stored undo plan')} hold values of ${name}. What is taken out can't be brought back.\n`,
+      );
+      const refused = await confirm(context, flags, 'Take them out now?');
+      if (refused !== undefined) {
+        return refused;
+      }
+      const done = await scrub(pool, table, column);
+      out(
+        `Changed ${counted(done.changes, 'entry', 'entries')}. Backups, and PostgreSQL's own files until it cleans up, still hold the old values.\n`,
+      );
+      return EXIT.ok;
+    };
+  },
+};
+
+const trustCommand: Command = {
+  usage: 'trust [<name>] [--remove] [--yes]',
+  summary: 'Look at code of the app that an undo would run, and approve it',
+  help: `  Triggers, constraints and defaults run with the rights of whoever undoes. Code of someone
+  with fewer rights has to be approved first. If it changes, it has to be approved again.
+  Without a name, it lists them. Put quotes around the name.
+  --remove  take an approval back`,
+  options: { remove: { type: 'boolean' }, yes: { type: 'boolean' } },
+  prepare: ([name, ...rest], flags) => {
+    noMore(rest);
+    if (flags.has('remove')) {
+      if (name === undefined) {
+        throw new UsageError('Name the code whose approval you want to take back');
+      }
+      return async ({ pool, out }) => {
+        const found = await distrustCode(pool, name);
+        out(found ? `${name} is no longer approved\n` : `${name} was not approved\n`);
+        return found ? EXIT.ok : EXIT.failed;
+      };
+    }
+    return async (context) => {
+      const { pool, out, err, user } = context;
+      const all = await listAppCode(pool);
+      if (name === undefined) {
+        out(
+          all.length === 0
+            ? 'Undos run no code that would need approval.\n'
+            : all
+                .map(
+                  (code) =>
+                    `${code.trusted ? '✅' : '❌'} ${printable(code.name)}, by ${printable(code.owner)}\n`,
+                )
+                .join(''),
+        );
+        return EXIT.ok;
+      }
+      const code = all.find((one) => one.name === name);
+      if (!code) {
+        err(`There is no such code: ${name}. To list what there is, run: unwind trust\n`);
+        return EXIT.failed;
+      }
+      if (code.trusted) {
+        out(`${name} is already approved\n`);
+        return EXIT.ok;
+      }
+      const { lines, hidden } = visibleCode(code.source);
+      out(
+        `${lines.join('\n')}\n\nThis has ${counted(lines.length, 'line')} and belongs to ${printable(code.owner)}. Undos would run it with all rights of whoever undoes, and so everything that it calls.\n`,
+      );
+      if (hidden) {
+        out(
+          "⚠️  It has characters that can't be seen, or that look like a space. They are written as \\u{…} here. Find out why before you approve it.\n",
+        );
+      }
+      const refused = await confirm(context, flags, 'Approve it?');
+      if (refused !== undefined) {
+        return refused;
+      }
+      await trustCode(pool, code, user === undefined ? {} : { by: user });
+      out(`Approved ${name}\n`);
+      return EXIT.ok;
+    };
+  },
+};
+
+const userCommand: Command = {
+  usage: 'user [add <name> --role <role> | remove <name>]',
+  summary: 'List, add or remove accounts for the web page',
+  help: `  --role viewer    sees all actions, the rows they changed, and previews
+  --role operator  can also undo
+  --role admin     can also manage the rules
+
+  Put quotes around a name with spaces. It is written down next to everything that this person
+  undoes. For a new token, remove the account and add it again.`,
+  options: { role: { type: 'string' } },
+  prepare: ([what, ...rest], flags) => {
+    const role = flags.text('role');
+    if (what === undefined && role === undefined) {
+      return async ({ pool, out }) => {
+        const accounts = await listAccounts(pool);
+        out(
+          accounts.length === 0
+            ? 'There are no accounts. To add one: unwind user add <name> --role <role>\n'
+            : renderAccounts(accounts),
+        );
+        return EXIT.ok;
+      };
+    }
+    const [name, ...more] = rest;
+    noMore(more);
+    if (name === undefined || (what !== 'add' && what !== 'remove')) {
+      throw new UsageError('Say add or remove, and a name');
+    }
+    if (what === 'remove') {
+      if (role !== undefined) {
+        throw new UsageError('--role only goes with add');
+      }
+      return async ({ pool, out }) => {
+        const found = await removeAccount(pool, name);
+        out(found ? `${name} can't sign in any more\n` : `There is no account ${name}\n`);
+        return found ? EXIT.ok : EXIT.failed;
+      };
+    }
+    const known = ROLES.find((one) => one === role);
+    if (!known) {
+      throw new UsageError(`Say --role ${ROLES.join(', --role ')}`);
+    }
+    return async ({ pool, out, user }) => {
+      const token = await addAccount(pool, {
+        name,
+        role: known,
+        ...(user === undefined ? {} : { createdBy: user }),
+      });
+      out(
+        `Added ${name} as ${known}. This is their access token. It can't be shown again:\n\n  ${token}\n\nWhoever has it can sign in as ${name}.\n`,
+      );
       return EXIT.ok;
     };
   },
@@ -315,9 +493,14 @@ export const COMMANDS: ReadonlyMap<string, Command> = new Map([
   ['show', show],
   ['plan', planCommand],
   ['apply', applyCommand],
+  ['user', userCommand],
   ['serve', serveCommand],
   ['rules', rules],
   ['doctor', doctorCommand],
   ['prune', pruneCommand],
   ['forget', forgetCommand],
+  ['scrub', scrubCommand],
+  ['trust', trustCommand],
+  ['seal', sealCommand],
+  ['verify', verifyCommand],
 ]);

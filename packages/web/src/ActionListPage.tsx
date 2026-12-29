@@ -8,7 +8,13 @@ interface Found {
   more: boolean;
 }
 
-export function ActionListPage({ api }: { api: Api }): React.JSX.Element {
+export function ActionListPage({
+  api,
+  mayUndo,
+}: {
+  api: Api;
+  mayUndo: boolean;
+}): React.JSX.Element {
   const [typed, setTyped] = useState('');
   const [actor, setActor] = useState('');
   const [found, setFound] = useState<Found>();
@@ -51,7 +57,11 @@ export function ActionListPage({ api }: { api: Api }): React.JSX.Element {
   return (
     <>
       <Heading>What was done</Heading>
-      <p>Find the mistake and choose Undo. You see a preview first, and nothing changes yet.</p>
+      <p>
+        {mayUndo
+          ? 'Find the mistake and choose Undo. You see a preview first, and nothing changes yet.'
+          : 'Look at an action to see what an undo of it would do.'}
+      </p>
       <form
         className="inline"
         onSubmit={(event) => {
@@ -93,9 +103,9 @@ export function ActionListPage({ api }: { api: Api }): React.JSX.Element {
             <a
               className="button"
               href={`#/actions/${id}`}
-              aria-label={`${undone === null ? 'Undo' : 'Look at'} action ${id}: ${label ?? 'no description'}`}
+              aria-label={`${undone === null && mayUndo ? 'Undo' : 'Look at'} action ${id}: ${label ?? 'no description'}`}
             >
-              {undone === null ? 'Undo…' : 'Look'}
+              {undone === null && mayUndo ? 'Undo…' : 'Look'}
             </a>
           </li>
         ))}

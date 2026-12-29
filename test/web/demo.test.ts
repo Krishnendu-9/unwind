@@ -18,10 +18,10 @@ let shopAddress: string;
 beforeAll(async () => {
   browser = await openBrowser();
   db = await createTestDatabase();
-  await setUp(db.pool);
+  await setUp(db.pool, token);
   const address = new URL(db.url);
   address.username = address.password = 'unwind_web';
-  unwind = await serveUnwind(address.href, token);
+  unwind = await serveUnwind(address.href);
   shopPool = connectAs(db, 'shop_app');
   shop = createShopServer(shopPool, { unwindUrl: unwind.address, token });
   shopAddress = await shop.listen({ port: 0, host: '127.0.0.1' });
@@ -59,7 +59,6 @@ describe('the demo', () => {
       page.getByRole('link', { name: 'Unwind' }).click(),
     ]);
     undo.setDefaultTimeout(10_000);
-    await undo.getByLabel('Your name').fill('Stranger');
     await undo.getByLabel('Access token').fill(await page.locator('code').innerText());
     await undo.getByRole('button', { name: 'Continue' }).click();
     await undo.getByRole('link', { name: 'Change the price of all shoes' }).click();

@@ -1,6 +1,7 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { findAccount } from '@unwind/core';
 import type pg from 'pg';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { run } from '../../packages/cli/src/run.js';
@@ -325,6 +326,92 @@ describe('rules', () => {
   });
 });
 
+describe('rules add redact, and scrub', () => {
+  it('stops recording a column, and takes it out of older entries', async () => {
+    await act('rahul', 'Typo', "update customers set email = 'secret@example.test' where id = 1");
+    const count = (): Promise<number[]> =>
+      column(`select count(*)::int from unwind.change
+        where concat(old_row, new_row) like '%example.test%'`);
+    expect(await count()).toEqual([3]);
+
+    const early = await unwind(['scrub', 'customers.email', '--yes']);
+    expect(early.code).toBe(5);
+    expect(early.err).toContain('unwind rules add redact');
+
+    const added = await unwind(['rules', 'add', 'redact', 'customers.email']);
+    expect(added).toMatchObject({ code: 0, err: '' });
+    expect(added.out).toContain('3 older entries');
+    expect(added.out).toContain('unwind scrub customers.email');
+    expect((await unwind(['rules', 'list'])).out).toContain('redact public.customers.email');
+
+    expect((await unwind(['scrub', 'customers.email'])).code).toBe(2);
+    expect(await count()).toEqual([3]);
+    const done = await unwind(['scrub', 'customers.email'], ['y']);
+    expect(done).toMatchObject({ code: 0, err: '' });
+    expect(await count()).toEqual([0]);
+    expect((await unwind(['scrub', 'customers.email'])).out).toContain('nothing');
+    expect((await unwind(['scrub', 'customers'])).code).toBe(2);
+  });
+});
+
+describe('trust', () => {
+  it('lists, shows, approves and takes back', async () => {
+    expect((await unwind(['trust'])).out).toContain('no code that would need approval');
+    await pool.query(`
+      do $$ begin create role mallory; exception when duplicate_object or unique_violation then null; end $$;
+      create function touch() returns trigger language plpgsql as 'begin return new; end';
+      alter function touch() owner to mallory;
+      create trigger touch before update on products for each row execute function touch()`);
+    const name = 'function public.touch()';
+    expect((await unwind(['trust'])).out).toBe(`❌ ${name}, by mallory\n`);
+    expect((await unwind(['trust', 'function public.tuch()'])).code).toBe(5);
+
+    const refused = await unwind(['trust', name], ['n']);
+    expect(refused.out).toContain('begin return new; end');
+    expect((await unwind(['trust'])).out).toContain('❌');
+    expect(await unwind(['trust', name], ['y'])).toMatchObject({ code: 0, err: '' });
+    expect((await unwind(['trust'])).out).toBe(`✅ ${name}, by mallory\n`);
+    expect(await column('select trusted_by from unwind.trusted_code')).toEqual(['tester']);
+
+    expect((await unwind(['trust', name, '--remove'])).code).toBe(0);
+    expect((await unwind(['trust', name, '--remove'])).code).toBe(5);
+    expect((await unwind(['trust', '--remove'])).code).toBe(2);
+  });
+});
+
+describe('user', () => {
+  it('adds, lists and removes accounts, and shows a token only once', async () => {
+    expect((await unwind(['user'])).out).toContain('There are no accounts');
+    const added = await unwind(['user', 'add', 'Asha Rao', '--role', 'operator']);
+    expect(added).toMatchObject({ code: 0, err: '' });
+    const token = /^ {2}([\w-]{43})$/m.exec(added.out)?.[1] ?? '';
+    expect(await findAccount(pool, token)).toEqual({ name: 'Asha Rao', role: 'operator' });
+
+    const list = await unwind(['user']);
+    expect(list.out).toMatch(/^Asha Rao +operator +added .+ by tester\n$/);
+    expect(list.out).not.toContain(token);
+    const twice = await unwind(['user', 'add', 'asha rao', '--role', 'admin']);
+    expect(twice.code).toBe(5);
+    expect(twice.err).toContain('already an account');
+
+    expect(await unwind(['user', 'remove', 'Asha Rao'])).toMatchObject({ code: 0 });
+    expect(await findAccount(pool, token)).toBeUndefined();
+    expect((await unwind(['user', 'remove', 'Asha Rao'])).code).toBe(5);
+  });
+
+  it.each([
+    [['add']],
+    [['add', 'Asha']],
+    [['add', 'Asha', '--role', 'boss']],
+    [['add', 'Asha', 'Rao', '--role', 'viewer']],
+    [['remove']],
+    [['remove', 'Asha', '--role', 'viewer']],
+    [['rename', 'Asha']],
+  ])('explains what is wrong with: %j', async (args) => {
+    expect((await unwind(['user', ...args])).code).toBe(2);
+  });
+});
+
 describe('rules suggest', () => {
   const send = vi.fn<typeof fetch>();
   const KEY = { GEMINI_API_KEY: 'made-up-key' };
@@ -473,5 +560,47 @@ describe('forget', () => {
     ).toEqual([0]);
     expect(await column('select distinct erased_by from unwind.erasure')).toEqual(['tester']);
     expect((await unwind(['forget', 'customers', 'idd=1', '--yes'])).code).toBe(5);
+  });
+});
+
+describe('seal and verify', () => {
+  it('keep a file outside the database, and notice when the log no longer fits it', async () => {
+    const file = join(folder, 'seals.txt');
+    expect((await unwind(['verify'])).out).toContain('no seals yet');
+    await wrongPrice();
+    expect((await unwind(['seal'])).out).toMatch(/^unwind-seal 1 \S+ \d+ [0-9a-f]{64}$/m);
+    // The seal from before is new to this file.
+    expect(await unwind(['seal', '--to', file])).toMatchObject({ code: 0, err: '' });
+    expect(await unwind(['seal', '--to', file])).toMatchObject({ code: 0, err: '' });
+    await wrongPrice();
+    expect((await unwind(['seal', '--to', file])).out).toContain('seal 2');
+    const kept = await readFile(file, 'utf8');
+    expect(kept.trimEnd().split('\n')).toHaveLength(2);
+
+    const good = await unwind(['verify', '--against', file]);
+    expect(good).toMatchObject({ code: 0, err: '' });
+    expect(good.out).toContain('Seal 2 is the one that was kept');
+    expect((await unwind(['verify'])).out).toContain('could have replaced');
+
+    await pool.query("update unwind.action set actor = 'priya' where label = 'Wrong price'");
+    const bad = await unwind(['verify', '--against', file]);
+    expect(bad.code).toBe(5);
+    expect(bad.out).toContain('is not what was sealed');
+
+    await pool.query('delete from unwind.sealed_entry; delete from unwind.seal');
+    expect(await unwind(['seal', '--to', file])).toMatchObject({ code: 5, out: '' });
+    expect(await column('select count(*)::int from unwind.seal')).toEqual([0]);
+    expect(await readFile(file, 'utf8')).toBe(kept);
+  });
+
+  it('do not write into a file that holds something else', async () => {
+    const file = join(folder, 'letter.txt');
+    await writeFile(file, 'Dear Asha');
+    await wrongPrice();
+    expect((await unwind(['seal', '--to', file])).code).toBe(5);
+    expect((await unwind(['verify', '--against', file])).err).toContain('holds no seals');
+    expect(await readFile(file, 'utf8')).toBe('Dear Asha');
+    expect((await unwind(['verify', '--against', join(folder, 'none.txt')])).code).toBe(5);
+    expect((await unwind(['seal', 'now'])).code).toBe(2);
   });
 });

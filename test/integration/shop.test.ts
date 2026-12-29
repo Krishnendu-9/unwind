@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { createShopServer, setUp } from '@unwind/demo';
 import { apply, doctor, listActions, plan } from '@unwind/core';
 import pg from 'pg';
@@ -13,7 +14,7 @@ let server: ReturnType<typeof createShopServer>;
 
 beforeEach(async () => {
   db = await createTestDatabase();
-  await setUp(db.pool);
+  await setUp(db.pool, randomUUID());
   shop = connectAs(db, 'shop_app');
   unwind = connectAs(db, 'unwind_web');
   server = createShopServer(shop, { unwindUrl: 'http://unwind.test', token: 'the-demo-token' });
@@ -60,7 +61,7 @@ describe('the demo shop', () => {
     await submit('/prices', { category: 'shoes', factor: '2' });
     const changed = await products();
     expect(changed).not.toEqual(before);
-    await setUp(db.pool);
+    await setUp(db.pool, randomUUID());
     expect(await products()).toEqual(changed);
   });
 

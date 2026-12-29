@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { run } from './run.js';
+import { describeFault } from './serve.js';
 
 async function unwind(
   args: string[],
@@ -41,6 +42,12 @@ describe('run', () => {
     const { code, err } = await unwind(['nonsense']);
     expect(code).toBe(2);
     expect(err).toContain("Unknown command 'nonsense'");
+  });
+
+  it('never prints a terminal command, whatever the text comes from', async () => {
+    // Nothing cleans this name where the message is put together.
+    const { err } = await unwind(['x\u001b[2J\u009b31m\u202e']);
+    expect(err).toContain("Unknown command 'x [2J 31m '\n\nUsage:");
   });
 
   it('does not mistake a built-in property for a command', async () => {
@@ -86,5 +93,19 @@ describe('run', () => {
     expect(err).not.toContain('hidden-word');
     expect(err).not.toContain('    at ');
     expect(out).toBe('');
+  });
+});
+
+describe('describeFault', () => {
+  it('does not let a message look like other lines', () => {
+    const error = new Error(
+      'no\n    at home\n2026 A wrong access token came from 10.0.0.1.\u001b[2J',
+    );
+    const [first, ...rest] = describeFault(error).trimEnd().split('\n');
+    expect(first).toBe('Error: no     at home 2026 A wrong access token came from 10.0.0.1. [2J');
+    expect(rest.length).toBeGreaterThan(0);
+    expect(rest.filter((line) => /home|2026/.test(line) || !line.startsWith('    at '))).toEqual(
+      [],
+    );
   });
 });
