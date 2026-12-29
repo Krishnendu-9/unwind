@@ -73,9 +73,7 @@ export function writesToApply(
 ): Pick<Plan, 'deferConstraints'> & { writes: WriteItem[] } {
   const { classified, copyAsks } = decide(snapshot);
   const drafts = [...classified.drafts, ...copyAsks];
-  const chosen = drafts.filter(
-    ({ ask, table, pk, column }) => !ask || restoredAsks.has(itemId('ask', table, pk, column)),
-  );
+  const chosen = drafts.filter((draft) => !draft.ask || restoredAsks.has(askId(draft)));
   const { ordered, deferConstraints } = arrange(chosen, classified.drafts, snapshot);
   return { writes: ordered.map(toWriteItem), deferConstraints };
 }
@@ -172,6 +170,11 @@ function itemId(prefix: string, table: string, pk: JsonText, column?: string): s
   return `${prefix} ${rowKey(table, pk)}${column === undefined ? '' : ` ${column}`}`;
 }
 
+/** The row that has a deleted row's key now can have a question too, and needs another id. */
+function askId({ ask, table, pk, column }: Draft): string {
+  return itemId(ask === 'key_taken' ? 'ask deleted' : 'ask', table, pk, column);
+}
+
 function toWriteItem({ draft, step }: Ordered): WriteItem {
   const { write, table, pk, column } = draft;
   if (!write) {
@@ -213,7 +216,7 @@ function groupQuestions(
     const groupId = `q${groups.length + 1}`;
     const items = group.drafts.map((draft): AskItem => ({
       kind: 'ask',
-      id: itemId('ask', draft.table, draft.pk, draft.column),
+      id: askId(draft),
       groupId,
       reason,
       table: draft.table,

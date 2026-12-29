@@ -60,6 +60,11 @@ const step = fc.oneof(
   ),
 );
 const steps = fc.array(step, { minLength: 1, maxLength: 10 });
+// Whether to restore, question by question. Without an entry, the answer is yes.
+const decisions = fc.oneof(
+  fc.constant<boolean[]>([]),
+  fc.array(fc.boolean(), { minLength: 5, maxLength: 5 }),
+);
 
 async function act(pool: pg.Pool, statements: readonly string[]): Promise<number | null> {
   return runAction(pool, { label: 'Move', actor: 'rahul' }, async (tx) => {
@@ -92,7 +97,7 @@ describe('what an action did to each row', () => {
       await track(pool, 'seat');
       try {
         await fc.assert(
-          fc.asyncProperty(steps, steps, async (mistake, later) => {
+          fc.asyncProperty(steps, steps, decisions, async (mistake, later, decided) => {
             await pool.query(`
               delete from unwind.rule where kind = 'redact';
               delete from seat; insert into seat select n, 'guest ' || n, 'x' from generate_series(1, 3) n`);
@@ -130,6 +135,8 @@ describe('what an action did to each row', () => {
 
             // And so the database confirms every undo that the planner offers.
             const preview = await plan(pool, id);
+            const questions = preview.items.filter((item) => item.kind === 'ask');
+            expect(new Set(questions.map(({ id: name }) => name)).size).toBe(questions.length);
             // Whatever comes back has to be a row that was there before the action.
             for (const item of preview.items) {
               const write = item.kind === 'ask' ? item.write : item;
@@ -140,9 +147,9 @@ describe('what an action did to each row', () => {
               }
             }
             const answers = Object.fromEntries(
-              preview.groups
-                .filter(({ options }) => options.some(({ value }) => value === 'restore'))
-                .map((group) => [group.id, 'restore' as const]),
+              questions
+                .filter((item, i) => item.write && (decided[i] ?? true))
+                .map((item) => [item.id, 'restore' as const]),
             );
             try {
               const result = await apply(pool, id, preview, { answers });
