@@ -36,10 +36,33 @@ jobs:
       - run: npx unwind --help
       # The page is served without a database. Only its data needs one.
       - run: |
-          PGHOST=localhost UNWIND_ADMIN_TOKEN=only-for-this-check npx unwind serve &
+          PGHOST=localhost npx unwind serve &
           curl -sS --fail --retry 30 --retry-delay 1 --retry-connrefused http://127.0.0.1:4680/ | grep 'id="root"'
       # Testcontainers uses the Docker engine that is already on the runner.
       - run: npm test
+
+  # The job above uses PostgreSQL 16. These are the tests that talk to a database.
+  postgres:
+    name: PostgreSQL ${{ matrix.postgres }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ['17', '18']
+    env:
+      POSTGRES_VERSION: ${{ matrix.postgres }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run test:integration
+      - run: npm run test:property
+      - run: npm run test:concurrency
 
   demo:
     name: Demo

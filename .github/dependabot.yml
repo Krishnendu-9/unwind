@@ -1,0 +1,35 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      # One pull request for everything that shouldn't break anything.
+      small-updates:
+        update-types: [minor, patch]
+    ignore:
+      # The next major versions need Node 22, and Unwind supports Node 20. See docs/decisions.md, 1.
+      - dependency-name: vitest
+        update-types: ['version-update:semver-major']
+      - dependency-name: '@testcontainers/postgresql'
+        update-types: ['version-update:semver-major']
+      # Describes the oldest Node that is supported.
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
+      # Has to wait for typescript-eslint. Its minor versions can break things too.
+      - dependency-name: typescript
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ['*']
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: monthly
