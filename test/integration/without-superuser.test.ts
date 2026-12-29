@@ -10,6 +10,7 @@ import {
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { readChanges, readTargets, readVersion } from '../support/log.js';
+import { POSTGRES_IMAGE } from '../support/postgres.js';
 
 /**
  * Hosted PostgreSQL often gives you a role that can create roles but isn't a superuser. This needs
@@ -20,7 +21,7 @@ describe('installing without a superuser', () => {
   let pool: pg.Pool;
 
   beforeAll(async () => {
-    container = await new PostgreSqlContainer('postgres:16').start();
+    container = await new PostgreSqlContainer(POSTGRES_IMAGE).start();
     const admin = new pg.Client({ connectionString: container.getConnectionUri() });
     await admin.connect();
     await admin.query("create role dev login createrole password 'dev'");

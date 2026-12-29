@@ -5,7 +5,7 @@ import { createTestDatabase, type TestDatabase } from '../support/database.js';
  * Checks PostgreSQL itself, not Unwind. Capture relies on `AFTER UPDATE OF <column>` statement
  * triggers, so these tests pin down exactly when they fire.
  */
-describe('AFTER UPDATE OF <column> FOR EACH STATEMENT on PostgreSQL 16', () => {
+describe('AFTER UPDATE OF <column> FOR EACH STATEMENT on PostgreSQL', () => {
   let db: TestDatabase;
 
   beforeAll(async () => {
