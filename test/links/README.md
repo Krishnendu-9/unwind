@@ -34,6 +34,10 @@ These were committed before the test was run. They must never change afterwards.
 - The model, its settings and the words of the question are in [question.ts](question.ts). They are
   fixed too.
 
+**One change before the first answer.** The test was first written for Claude Opus 5.6. Before any
+question was asked, it was moved to Google's Gemini Helium, which has a free tier. The pass marks, the
+schemas, the answer key and the words of the question stayed the same.
+
 ## Files
 
 | File                                 | What it holds                                 |
@@ -43,11 +47,27 @@ These were committed before the test was run. They must never change afterwards.
 | [score.ts](score.ts)                 | The pass marks and the scoring                |
 | [question.ts](question.ts)           | What the model is asked                       |
 | [ask.ts](ask.ts)                     | Asking, and saving the answers                |
+| [gemini.ts](gemini.ts)               | Sending a question to Google                  |
 | [links.measure.ts](links.measure.ts) | The run itself                                |
 
-`npm run links` asks the model and writes the score into [the results](../../docs/results.md). It
-needs access to the Claude API and costs a little money. `npm test` checks the scoring and the answer
-key, and never asks a model.
+## Running it
+
+It needs an API key from [Google AI Studio](https://aistudio.google.com/apikey). The free tier is
+enough. In PowerShell:
+
+```powershell
+$env:GEMINI_API_KEY = Read-Host "Paste the key"
+npm run links
+```
+
+The key stays in that window and is never written to a file. The score is written into
+[the results](../../docs/results.md). If the free limit is used up halfway, run it again later: it goes
+on with the schemas that have no answer yet.
+
+On the free tier, Google may use what is sent to improve its products, and people may read it. That is
+fine for these made-up tables. Think twice before sending the tables of a real company.
+
+`npm test` checks the scoring and the answer key, and never asks a model.
 
 ## What the score doesn't say
 

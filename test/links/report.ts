@@ -1,5 +1,6 @@
 import type { Answers } from './ask.js';
 import { KEY, SCHEMAS } from './key.js';
+import { question } from './question.js';
 import { decide, score, total, type Decision } from './score.js';
 
 const MEANING: Record<Decision, string> = {
@@ -17,7 +18,7 @@ export function report({ askedOn, answers }: Answers): string {
     const links = rows.flatMap((row) => row[part].map((link) => `- ${row.name}: \`${link}\``));
     return links.length > 0 ? `\n\n**${title}:**\n\n${links.join('\n')}` : '';
   };
-  return `Asked on ${askedOn}. Found **${found} of ${found + missed}**, with **${wrong} wrong** suggestions.
+  return `Asked \`${question('').model}\` on ${askedOn}. Found **${found} of ${found + missed}**, with **${wrong} wrong** suggestions.
 **Outcome: ${MEANING[decide({ found, wrong })]}**
 
 | Schema | Found | Missed | Wrong |

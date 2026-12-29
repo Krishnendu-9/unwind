@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { askAll, type Send } from './ask.js';
+import type { Reply } from './gemini.js';
 import { readSchema, SCHEMAS } from './key.js';
 
 // These check the bookkeeping around the model. No model is asked.
@@ -19,29 +20,21 @@ afterEach(() => {
   rmSync(folder, { recursive: true });
 });
 
-type Reply = Awaited<ReturnType<Send>>;
-
-function reply(stop_reason: Reply['stop_reason'], text: string): Reply {
-  return {
-    stop_reason,
-    content: [{ type: 'text', text, citations: null }],
-    usage: { input_tokens: 10, output_tokens: 5 } as Reply['usage'],
-  };
+function reply(status: string, text: string): Reply {
+  return { status, text, inputTokens: 10, outputTokens: 5 };
 }
 
 const counters = [{ table: 'a', column: 'b', reason: 'c' }];
-const complete = reply('end_turn', JSON.stringify({ copies: [], counters }));
+const complete = reply('completed', JSON.stringify({ copies: [], counters }));
 
 it('asks once about each schema and sends nothing but the tables', async () => {
   const send = vi.fn<Send>().mockResolvedValue(complete);
   const { answers } = await askAll(send, file);
-  expect(send.mock.calls.map(([{ messages }]) => messages)).toEqual(
-    SCHEMAS.map((name) => [{ role: 'user', content: readSchema(name) }]),
-  );
+  expect(send.mock.calls.map(([{ input }]) => input)).toEqual(SCHEMAS.map(readSchema));
   expect(answers.bank).toEqual({
     copies: [],
     counters,
-    tries: ['end_turn'],
+    tries: ['completed'],
     inputTokens: 10,
     outputTokens: 5,
   });
@@ -67,17 +60,17 @@ it('asks up to three times for a complete answer, then counts it as nothing foun
   const send = vi
     .fn<Send>()
     .mockResolvedValue(complete)
-    .mockResolvedValueOnce(reply('max_tokens', '{"copies": ['))
+    .mockResolvedValueOnce(reply('incomplete', '{"copies": ['))
     .mockResolvedValueOnce(complete)
-    .mockResolvedValueOnce(reply('refusal', ''))
-    .mockResolvedValueOnce(reply('refusal', ''))
-    .mockResolvedValueOnce(reply('refusal', ''));
+    .mockResolvedValueOnce(reply('failed', ''))
+    .mockResolvedValueOnce(reply('failed', ''))
+    .mockResolvedValueOnce(reply('failed', ''));
   const { answers } = await askAll(send, file);
-  expect(answers.bookshop).toMatchObject({ counters, tries: ['max_tokens', 'end_turn'] });
+  expect(answers.bookshop).toMatchObject({ counters, tries: ['incomplete', 'completed'] });
   expect(answers.hotel).toMatchObject({
     copies: [],
     counters: [],
-    tries: ['refusal', 'refusal', 'refusal'],
+    tries: ['failed', 'failed', 'failed'],
     inputTokens: 30,
   });
 });

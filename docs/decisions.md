@@ -502,3 +502,8 @@ Each entry says what was chosen, what else was considered, and why.
 
 **Chosen:** a test creates all ten schemas in PostgreSQL and adds each of the 30 links as a rule. **Alternative:** check the key by reading it.
 **Why:** a mistake in the key would count right answers as wrong. The database finds wrong names and types. It can't tell whether a link makes sense, so a person still has to read the key.
+
+### 96. Use a model with a free tier
+
+**Chosen:** Google's Gemini Helium, called with Node's own `fetch`. The test was first written for Claude Opus 5.6 and was changed before any question was asked. **Alternative:** pay for a run with the first choice.
+**Why:** anyone can repeat the test without paying, and no package is needed for one request. The score says something about this model only. The pass marks didn't change with it.

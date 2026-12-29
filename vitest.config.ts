@@ -87,7 +87,7 @@ export default defineConfig({
         },
       },
       {
-        // Only runs through `npm run links`. It asks an AI model, which costs money.
+        // Only runs through `npm run links`. It asks an AI model over the internet.
         test: {
           name: 'links',
           include: ['test/links/**/*.measure.ts'],

@@ -1,5 +1,3 @@
-import type Anthropic from '@anthropic-ai/sdk';
-
 const INSTRUCTIONS = `You are given the tables of a PostgreSQL database that an application uses: only the names, types and keys, without any data. Find two kinds of columns.
 
 A copy: when the application writes a row, it takes the value from a column of another row that this row points to, and stores it. If the original changes later, the stored value stays as it was.
@@ -31,26 +29,28 @@ function listOf(...names: string[]): object {
 }
 
 /** Everything that is sent for one schema. The model, the settings and the words are all fixed. */
-export function question(sql: string): Anthropic.MessageCreateParamsNonStreaming {
+export function question(sql: string) {
   return {
-    model: 'claude-opus-5-6',
-    max_tokens: 16_000,
-    system: INSTRUCTIONS,
-    messages: [{ role: 'user', content: sql }],
-    output_config: {
-      effort: 'high',
-      format: {
-        type: 'json_schema',
-        schema: {
-          type: 'object',
-          properties: {
-            copies: listOf('table', 'column', 'sourceTable', 'sourceColumn', 'through', 'reason'),
-            counters: listOf('table', 'column', 'reason'),
-          },
-          required: ['copies', 'counters'],
-          additionalProperties: false,
+    model: 'gemini-helium',
+    system_instruction: INSTRUCTIONS,
+    input: sql,
+    generation_config: { thinking_level: 'high' },
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema: {
+        type: 'object',
+        properties: {
+          copies: listOf('table', 'column', 'sourceTable', 'sourceColumn', 'through', 'reason'),
+          counters: listOf('table', 'column', 'reason'),
         },
+        required: ['copies', 'counters'],
+        additionalProperties: false,
       },
     },
+    // Google keeps no copy for later requests.
+    store: false,
   };
 }
+
+export type Question = ReturnType<typeof question>;

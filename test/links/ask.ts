@@ -1,14 +1,14 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import type Anthropic from '@anthropic-ai/sdk';
+import type { Reply } from './gemini.js';
 import { readSchema, SCHEMAS, type Links, type SchemaName } from './key.js';
-import { question } from './question.js';
+import { question, type Question } from './question.js';
 
 /** How often a schema is asked about if no complete answer comes back. */
 const TRIES = 3;
 
 interface Answer extends Links {
-  /** Why each try ended. Only `end_turn` is a complete answer. */
+  /** Why each try ended. Only `completed` is a complete answer. */
   tries: string[];
   inputTokens: number;
   outputTokens: number;
@@ -21,8 +21,7 @@ export interface Answers {
   answers: Partial<Record<SchemaName, Answer>>;
 }
 
-type Reply = Pick<Anthropic.Message, 'content' | 'stop_reason' | 'usage'>;
-export type Send = (params: Anthropic.MessageCreateParamsNonStreaming) => Promise<Reply>;
+export type Send = (question: Question) => Promise<Reply>;
 
 export function fingerprint(): string {
   const questions = SCHEMAS.map((name) => question(readSchema(name)));
@@ -54,12 +53,11 @@ export async function askAll(send: Send, file: string): Promise<Answers> {
 async function askOne(send: Send, name: SchemaName): Promise<Answer> {
   const answer: Answer = { copies: [], counters: [], tries: [], inputTokens: 0, outputTokens: 0 };
   while (answer.tries.length < TRIES) {
-    const { content, stop_reason, usage } = await send(question(readSchema(name)));
-    answer.tries.push(stop_reason ?? 'unknown');
-    answer.inputTokens += usage.input_tokens;
-    answer.outputTokens += usage.output_tokens;
-    if (stop_reason === 'end_turn') {
-      const text = content.findLast((block) => block.type === 'text')?.text ?? '';
+    const { status, text, inputTokens, outputTokens } = await send(question(readSchema(name)));
+    answer.tries.push(status);
+    answer.inputTokens += inputTokens;
+    answer.outputTokens += outputTokens;
+    if (status === 'completed') {
       return { ...answer, ...(JSON.parse(text) as Links) };
     }
   }
