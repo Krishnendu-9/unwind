@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type pg from 'pg';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { run } from '../../packages/cli/src/run.js';
 import { act as runSql, placeOrder } from '../support/actions.js';
 import { createTestDatabase, type TestDatabase } from '../support/database.js';
@@ -35,11 +35,16 @@ interface Outcome {
 }
 
 /** Runs the tool. With `replies` it acts as if a person sat at a terminal. */
-async function unwind(args: string[], replies?: string[], url = shop.url): Promise<Outcome> {
+async function unwind(
+  args: string[],
+  replies?: string[],
+  url = shop.url,
+  env: Record<string, string> = {},
+): Promise<Outcome> {
   const outcome: Outcome = { code: -1, out: '', err: '', asked: [] };
   const left = [...(replies ?? [])];
   outcome.code = await run(args, {
-    env: { DATABASE_URL: url },
+    env: { DATABASE_URL: url, ...env },
     user: 'tester',
     out: (text) => (outcome.out += text),
     err: (text) => (outcome.err += text),
@@ -317,6 +322,101 @@ describe('rules', () => {
     const twice = await unwind(['rules', 'add', 'ignore', 'products.updated_at']);
     expect(twice).toMatchObject({ code: 5, err: 'There is already a rule like this.\n' });
     expect((await unwind(['rules', 'add', 'counter', 'products.name'])).code).toBe(5);
+  });
+});
+
+describe('rules suggest', () => {
+  const send = vi.fn<typeof fetch>();
+  const KEY = { GEMINI_API_KEY: 'made-up-key' };
+
+  /** Stands in for the model. Nothing leaves this computer. */
+  function answer(links: object): void {
+    const content = [{ type: 'text', text: JSON.stringify(links) }];
+    const steps = [{ type: 'model_output', content }];
+    send.mockImplementation(() => Promise.resolve(Response.json({ status: 'completed', steps })));
+  }
+
+  beforeEach(async () => {
+    vi.stubGlobal('fetch', send);
+    await pool.query('delete from unwind.rule');
+    answer({
+      copies: [
+        {
+          table: 'orders',
+          column: 'unit_price',
+          sourceTable: 'products',
+          sourceColumn: 'price',
+          through: 'product_id',
+          reason: 'The price\non that day',
+        },
+      ],
+      counters: [{ table: 'products', column: 'name', reason: 'A mistake' }],
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    send.mockReset();
+  });
+
+  const suggest = (args: string[], replies?: string[], env = KEY): Promise<Outcome> =>
+    unwind(['rules', 'suggest', ...args], replies, shop.url, env);
+
+  it('shows what it would send, asks, and stores suggestions that nobody has approved', async () => {
+    const done = await suggest([], ['y']);
+    expect(done).toMatchObject({ code: 0, err: '' });
+    const { input } = JSON.parse(send.mock.calls[0]?.[1]?.body as string) as { input: string };
+    expect(input).toContain('create table products');
+    expect(input).not.toMatch(/Red shoe|asha/);
+    expect(done.out).toContain(input);
+    expect(done.out).toContain('people may read it');
+    expect(done.out).toContain(
+      'suggested  copy public.orders.unit_price=public.products.price via product_id=id, suggested by AI (The price on that day)',
+    );
+    expect(done.out).toContain('unwind rules approve');
+    expect(done.out).toContain('Left out: counter products.name (A counter must be');
+    expect(await column('select status from unwind.rule')).toEqual(['suggested']);
+
+    const again = await suggest(['--yes']);
+    expect(again.code).toBe(0);
+    expect(again.out).toContain('No new suggestions.');
+    expect(again.out).toContain('1 was left out');
+  });
+
+  it('describes only the tables that are named', async () => {
+    expect((await suggest(['products', '--yes'])).code).toBe(0);
+    const body = send.mock.calls[0]?.[1]?.body as string;
+    expect(body).toContain('create table products');
+    expect(body).not.toContain('create table orders');
+  });
+
+  it.each([
+    ['after a no', [], ['n'], 5, 'Cancelled'],
+    ['with nobody at a terminal', [], undefined, 2, 'Add --yes'],
+    ['about an unknown table', ['nonsense', '--yes'], undefined, 5, 'does not exist'],
+  ])('sends nothing %s', async (_when, args, replies, code, err) => {
+    const outcome = await suggest(args, replies);
+    expect(outcome.code).toBe(code);
+    expect(outcome.err).toContain(err);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing without a key, or if no table is tracked', async () => {
+    const keyless = await unwind(['rules', 'suggest', '--yes']);
+    expect(keyless.code).toBe(2);
+    expect(keyless.err).toContain('GEMINI_API_KEY');
+    await unwind(['untrack', 'products', 'customers', 'orders']);
+    const empty = await suggest(['--yes']);
+    expect(empty.code).toBe(5);
+    expect(empty.err).toContain('unwind track');
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('stores nothing if the model fails', async () => {
+    send.mockImplementation(() => Promise.resolve(new Response('no', { status: 400 })));
+    const outcome = await suggest(['--yes']);
+    expect(outcome).toMatchObject({ code: 5, err: 'Gemini answered 400: no\n' });
+    expect(await column('select id from unwind.rule')).toEqual([]);
   });
 });
 

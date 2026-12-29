@@ -15,6 +15,7 @@
     "build": "tsc -p tsconfig.build.json"
   },
   "dependencies": {
+    "@unwind/ai": "0.0.0",
     "@unwind/core": "0.0.0",
     "@unwind/server": "0.0.0",
     "pg": "^8.23.1"

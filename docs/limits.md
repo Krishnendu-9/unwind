@@ -46,6 +46,15 @@ What Unwind cannot see or does not support. This list grows as each part is buil
 - Which columns someone really meant to change, if the app writes every column each time it saves a row. Many ORMs can do that. Unwind then asks more often than it has to.
 - Whether an expression index, a partial unique index, an exclusion constraint or a check constraint would refuse an old value. The first three are named in the preview. If any constraint is broken, the undo stops without changing anything.
 
+## Suggested rules
+
+- A suggestion can be wrong or missing. Unwind checks that the tables, columns and types fit, but only a person can tell whether a rule is true.
+- The model sees names, types and keys. If names say little, or code outside the database fills a column in an unusual way, it can only guess.
+- It only looks for copies and counters. `ignore` and `external` rules, and the minimum of a counter, have to be added by hand.
+- It was tested with schemas of up to seven tables. For a large database, name a few related tables at a time.
+- Names of tables and columns leave your computer. If they are secret, don't use it.
+- An approved or rejected rule isn't suggested again, but one that was approved can be out of date after the app changes. Nothing notices that.
+
 ## Cost
 
 - Every change to a tracked table takes longer, and the log grows with it. Statements that change many rows are affected most. [Results](results.md#what-does-it-cost) has measurements. Track the tables that matter, not all of them.

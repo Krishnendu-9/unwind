@@ -32,8 +32,8 @@ These were committed before the test was run. They must never change afterwards.
   about again. If the question changes, the program refuses to add to them.
 - If the API rejects a question as invalid, nothing was answered. Only then may the request be
   repaired, in a commit of its own, before the first answer.
-- The model, its settings and the words of the question are in [question.ts](question.ts). They are
-  fixed too.
+- The model, its settings and the words of the question are in [question.ts](../../packages/ai/src/question.ts). They are
+  fixed too. `unwind rules suggest` uses the same file, and a test fails if it changes.
 
 **One change before the first answer.** The test was first written for Claude Opus 5.6. Before any
 question was asked, it was moved to Google's Gemini Helium, which has a free tier. The pass marks, the
@@ -46,10 +46,10 @@ schemas, the answer key and the words of the question stayed the same.
 | [schemas](schemas)                   | The tables, exactly as the model sees them    |
 | [key.ts](key.ts)                     | The right answers, and a note about each trap |
 | [score.ts](score.ts)                 | The pass marks and the scoring                |
-| [question.ts](question.ts)           | What the model is asked                       |
 | [ask.ts](ask.ts)                     | Asking, and saving the answers                |
-| [gemini.ts](gemini.ts)               | Sending a question to Google                  |
 | [links.measure.ts](links.measure.ts) | The run itself                                |
+
+What the model is asked and how it is sent is in [packages/ai](../../packages/ai/README.md).
 
 ## Running it
 

@@ -4,6 +4,7 @@ WORKDIR /app
 # Installed before the source is copied, so that a changed source file doesn't install everything again.
 COPY package.json package-lock.json ./
 COPY packages/core/package.json packages/core/
+COPY packages/ai/package.json packages/ai/
 COPY packages/web/package.json packages/web/
 COPY packages/server/package.json packages/server/
 COPY packages/cli/package.json packages/cli/

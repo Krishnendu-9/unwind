@@ -1,6 +1,6 @@
+import { question } from '../../packages/ai/src/question.js';
 import type { Answers } from './ask.js';
 import { KEY, SCHEMAS } from './key.js';
-import { question } from './question.js';
 import { decide, score, total, type Decision } from './score.js';
 
 const MEANING: Record<Decision, string> = {

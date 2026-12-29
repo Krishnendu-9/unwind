@@ -2,8 +2,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { Reply } from '../../packages/ai/src/gemini.js';
 import { askAll, type Send } from './ask.js';
-import type { Reply } from './gemini.js';
 import { readSchema, SCHEMAS } from './key.js';
 
 // These check the bookkeeping around the model. No model is asked.

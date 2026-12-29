@@ -9,6 +9,7 @@
   },
   "workspaces": [
     "packages/core",
+    "packages/ai",
     "packages/web",
     "packages/server",
     "packages/cli",

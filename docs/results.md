@@ -171,7 +171,8 @@ The log held 377,068 other entries before this.
 
 Unwind has to be told which columns are copies and which are counters. This test asks an AI model to
 find them in ten made-up schemas with 30 such links, from names and types alone. The pass marks were
-committed before the run and are in [the test's description](../test/links/README.md).
+committed before the run and are in [the test's description](../test/links/README.md). The result is the
+command `unwind rules suggest`, which asks the same question.
 
 <!-- links:start -->
 

@@ -21,6 +21,7 @@ import {
 import { parseColumn, parseCopy, parseDuration, parseId, parseKey, UsageError } from './args.js';
 import { confirm, EXIT, type Command, type Context, type Flags } from './command.js';
 import { serveCommand } from './serve.js';
+import { suggest } from './suggest.js';
 import { applyCommand, planCommand } from './undo.js';
 
 const init: Command = {
@@ -135,7 +136,7 @@ const show: Command = {
 };
 
 const rules: Command = {
-  usage: 'rules list | add <kind> <column> | approve <rule> | reject <rule>',
+  usage: 'rules list | add <kind> <column> | suggest [<table>...] | approve <rule> | reject <rule>',
   summary: 'Say what Unwind should know about columns',
   help: `  add counter products.stock [--min 0]
       It only goes up and down, so an undo reverses the difference
@@ -144,8 +145,11 @@ const rules: Command = {
   add ignore products.updated_at
       It changes by itself and never matters
   add external customers.welcome_sent_at
-      It stands for something outside the database, such as an email`,
-  options: { min: { type: 'string' } },
+      It stands for something outside the database, such as an email
+  suggest [<table>...] [--yes]
+      Ask an AI model which columns are copies and counters. It gets names, types and
+      keys, never data, and you see them first. Nothing is used until you approve it`,
+  options: { min: { type: 'string' }, yes: { type: 'boolean' } },
   prepare: ([word, ...args], flags) => {
     switch (word) {
       case 'list':
@@ -165,6 +169,8 @@ const rules: Command = {
           return EXIT.ok;
         };
       }
+      case 'suggest':
+        return (context) => suggest(context, args, flags);
       case 'approve':
       case 'reject': {
         const [text = '', ...rest] = args;
@@ -182,7 +188,7 @@ const rules: Command = {
         };
       }
       default:
-        throw new UsageError('Say list, add, approve or reject');
+        throw new UsageError('Say list, add, suggest, approve or reject');
     }
   },
 };
