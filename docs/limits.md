@@ -146,4 +146,5 @@ What Unwind cannot see or does not support. This list grows as each part is buil
 - `json` columns get back the same data, but not the same spacing or key order. `jsonb` columns aren't affected.
 - The database only records an undo that its own log confirms. It can't check the reasons for leaving something alone, because some of them depend on the app's tables, which the owner of the log may not read. Someone who has the operator's connection and doesn't use Unwind's code could put one value back and list the rest as questions that were answered with "leave it". The stored plan and the database user show it, but the action then counts as undone.
 - If an action made two rows exchange their primary keys, Unwind can't exchange them back. It says so and leaves these rows alone, whatever else the action did to them.
+- If an action deleted a row and gave its primary key to another row, the deleted row can't come back in the same undo, even if the other row goes. The preview says so.
 - PostgreSQL never lets an update choose the value of a `GENERATED ALWAYS AS IDENTITY` column, so a changed key of that kind can't be restored.

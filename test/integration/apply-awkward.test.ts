@@ -327,6 +327,28 @@ describe('when something gets in the way', () => {
     ]);
   });
 
+  it('asks separately about a deleted row and the new row that has its key', async () => {
+    await pool.query(`
+      create table seat (id int primary key, guest text);
+      insert into seat values (1, 'a'), (2, 'b')`);
+    await track(pool, 'seat');
+    const mistake = await act(`
+      update seat set id = 5 where id = 1;
+      insert into seat values (1, 'new');
+      delete from seat where id = 5`);
+    await act("update seat set guest = 'newer' where id = 1");
+    const preview = await plan(pool, mistake);
+    expect(outline(preview)).toEqual([
+      'ask key_taken seat {"id": 1}',
+      'ask changed_after_insert seat {"id": 1}',
+    ]);
+    const [deleted, added] = preview.items.map(({ id }) => id);
+    expect(deleted).not.toBe(added);
+    const result = await apply(pool, mistake, preview, { answers: { [added ?? '']: 'restore' } });
+    expect(result.status).toBe('applied');
+    expect(await rowsOf('seat')).toEqual([{ id: 2, guest: 'b' }]);
+  });
+
   it('does not offer to restore a key that PostgreSQL always chooses itself', async () => {
     const mistake = await act('delete from orders; update customers set id = default');
     const { groups } = await plan(pool, mistake);

@@ -769,3 +769,8 @@ Each entry says what was chosen, what else was considered, and why.
 
 **Chosen:** once an action has mixed up two rows, nothing it does later under the key that one of them left is undone. **Alternative:** work out from the contents which row is which.
 **Why:** the planner took such a row for a new one. If it was then deleted, the undo put it back under a key that it never had before the action. Comparing contents fails when two rows look the same, and exchanged keys are rare. A random history in CI found this, because the database refused the undo. The test now also checks that every row that comes back was there before.
+
+### 149. Every question has a name of its own
+
+**Chosen:** the question about a deleted row whose key is in use has another id than the question about the row that has the key now. **Alternative:** ignore answers to questions that can only be answered with "leave it".
+**Why:** both had the same id, so restoring one also chose the other, and the undo stopped with an internal error. The database reads the answers by id too, so ignoring one in the planner wouldn't have been enough. The random test found it, and now also answers the questions in different ways.
