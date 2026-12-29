@@ -175,6 +175,20 @@ committed before the run and are in [the test's description](../test/links/READM
 
 <!-- links:start -->
 
-Not run yet.
+Asked `gemini-helium` on 2026-12-29. Found **30 of 30**, with **0 wrong** suggestions.
+**Outcome: AI may suggest rules, and a person approves them.**
+
+| Schema    | Found | Missed | Wrong |
+| --------- | ----- | ------ | ----- |
+| bookshop  | 3     | 0      | 0     |
+| hotel     | 3     | 0      | 0     |
+| agency    | 3     | 0      | 0     |
+| bank      | 4     | 0      | 0     |
+| warehouse | 3     | 0      | 0     |
+| forum     | 4     | 0      | 0     |
+| clinic    | 3     | 0      | 0     |
+| weather   | 0     | 0      | 0     |
+| tickets   | 3     | 0      | 0     |
+| ledger    | 4     | 0      | 0     |
 
 <!-- links:end -->

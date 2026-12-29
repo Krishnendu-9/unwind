@@ -26,7 +26,8 @@ These were committed before the test was run. They must never change afterwards.
   Otherwise the link is missed, and the suggestion is wrong as well.
 - Every suggestion that isn't in the answer key is wrong, even if it sounds sensible.
 - Each schema is asked about once. Only if no complete answer comes back is it asked again, at most
-  twice. After that it counts as nothing found.
+  twice. After that it counts as nothing found. A request that gets no reply at all, because Google is
+  busy or the free limit is used up, doesn't count as asking.
 - Answers are saved in `answers.json` as they arrive, and a schema with a saved answer is never asked
   about again. If the question changes, the program refuses to add to them.
 - If the API rejects a question as invalid, nothing was answered. Only then may the request be
@@ -53,14 +54,8 @@ schemas, the answer key and the words of the question stayed the same.
 ## Running it
 
 It needs an API key from [Google AI Studio](https://aistudio.google.com/apikey). The free tier is
-enough. In PowerShell:
-
-```powershell
-$env:GEMINI_API_KEY = Read-Host "Paste the key"
-npm run links
-```
-
-The key stays in that window and is never written to a file. The score is written into
+enough. Copy `.env.example` to `.env` in the main folder of the project and put the key there. Git
+ignores that file. Then use `npm run links`. The score is written into
 [the results](../../docs/results.md). If the free limit is used up halfway, run it again later: it goes
 on with the schemas that have no answer yet.
 

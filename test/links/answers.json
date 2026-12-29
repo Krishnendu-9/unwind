@@ -1,0 +1,320 @@
+{
+  "questions": "dde34211fea59eceb64ac176baa6ea419b8e145ed20ee26403e48dcbac62a307",
+  "askedOn": "2026-12-29",
+  "answers": {
+    "bookshop": {
+      "copies": [
+        {
+          "table": "orders",
+          "column": "delivery_address",
+          "sourceTable": "customers",
+          "sourceColumn": "address",
+          "through": "customer_id",
+          "reason": "Copies the customer's address when placing an order so later profile changes do not alter past orders."
+        },
+        {
+          "table": "order_items",
+          "column": "unit_price",
+          "sourceTable": "books",
+          "sourceColumn": "price",
+          "through": "book_id",
+          "reason": "Copies the book's price at purchase time so later price changes do not affect existing order items."
+        }
+      ],
+      "counters": [
+        {
+          "table": "books",
+          "column": "copies_in_stock",
+          "reason": "Decremented when books are sold and incremented when stock is replenished or returned."
+        }
+      ],
+      "tries": [
+        "completed"
+      ],
+      "inputTokens": 925,
+      "outputTokens": 1530
+    },
+    "hotel": {
+      "copies": [
+        {
+          "table": "bookings",
+          "column": "price_per_night",
+          "sourceTable": "room_types",
+          "sourceColumn": "price_per_night",
+          "through": "room_type_id",
+          "reason": "Stores the room type's nightly rate at the time of booking so later price changes do not affect existing bookings."
+        },
+        {
+          "table": "booking_extras",
+          "column": "price",
+          "sourceTable": "extras",
+          "sourceColumn": "price",
+          "through": "extra_id",
+          "reason": "Stores the extra's unit price when it is added to a booking so later price changes do not affect past bookings."
+        }
+      ],
+      "counters": [
+        {
+          "table": "guests",
+          "column": "loyalty_points",
+          "reason": "Tracks a guest's running balance of points added when earned and subtracted when redeemed."
+        }
+      ],
+      "tries": [
+        "completed"
+      ],
+      "inputTokens": 1029,
+      "outputTokens": 1182
+    },
+    "agency": {
+      "copies": [
+        {
+          "table": "timesheets",
+          "column": "pay_rate",
+          "sourceTable": "employees",
+          "sourceColumn": "pay_rate",
+          "through": "employee_id",
+          "reason": "It snapshots the employee's pay rate at the time the work was logged so later rate changes do not affect past timesheets."
+        },
+        {
+          "table": "timesheets",
+          "column": "billing_rate",
+          "sourceTable": "projects",
+          "sourceColumn": "billing_rate",
+          "through": "project_id",
+          "reason": "It snapshots the project's billing rate at the time the work was logged so later rate changes do not affect past timesheets."
+        }
+      ],
+      "counters": [
+        {
+          "table": "employees",
+          "column": "leave_days_left",
+          "reason": "It tracks an employee's remaining leave balance by adding accrued days and subtracting days taken."
+        }
+      ],
+      "tries": [
+        "completed"
+      ],
+      "inputTokens": 1002,
+      "outputTokens": 1327
+    },
+    "bank": {
+      "copies": [
+        {
+          "table": "accounts",
+          "column": "interest_rate",
+          "sourceTable": "account_types",
+          "sourceColumn": "interest_rate",
+          "through": "account_type_id",
+          "reason": "Copies the account type's interest rate when an account is opened so later changes do not affect existing accounts."
+        },
+        {
+          "table": "transfers",
+          "column": "from_iban",
+          "sourceTable": "accounts",
+          "sourceColumn": "iban",
+          "through": "from_account_id",
+          "reason": "Stores a snapshot of the sender account's IBAN when the transfer is recorded."
+        },
+        {
+          "table": "transfers",
+          "column": "to_iban",
+          "sourceTable": "accounts",
+          "sourceColumn": "iban",
+          "through": "to_account_id",
+          "reason": "Stores a snapshot of the recipient account's IBAN when the transfer is recorded."
+        }
+      ],
+      "counters": [
+        {
+          "table": "accounts",
+          "column": "balance",
+          "reason": "Updated by subtracting outgoing transfer amounts and adding incoming transfer amounts."
+        }
+      ],
+      "tries": [
+        "completed"
+      ],
+      "inputTokens": 984,
+      "outputTokens": 3363
+    },
+    "warehouse": {
+      "copies": [
+        {
+          "table": "purchase_orders",
+          "column": "payment_days",
+          "sourceTable": "suppliers",
+          "sourceColumn": "payment_days",
+          "through": "supplier_id",
+          "reason": "Records the supplier's payment days when the order is created so later supplier changes do not alter past orders."
+        },
+        {
+          "table": "purchase_order_lines",
+          "column": "cost",
+          "sourceTable": "parts",
+          "sourceColumn": "cost",
+          "through": "part_id",
+          "reason": "Records the part's cost at the time of ordering so later price changes do not affect historical order lines."
+        }
+      ],
+      "counters": [
+        {
+          "table": "parts",
+          "column": "quantity_on_hand",
+          "reason": "Tracks current stock by adding and subtracting quantities as parts are received, used, or adjusted."
+        }
+      ],
+      "tries": [
+        "completed"
+      ],
+      "inputTokens": 935,
+      "outputTokens": 1528
+    },
+    "forum": {
+      "copies": [
+        {
+          "table": "replies",
+          "column": "author_name",
+          "sourceTable": "members",
+          "sourceColumn": "display_name",
+          "through": "member_id",
+          "reason": "Snapshots the member's display name when a reply is posted so it stays preserved even if the member renames or deletes their account."
+        }
+      ],
+      "counters": [
+        {
+          "table": "members",
+          "column": "reputation",
+          "reason": "Changes by adding or subtracting points as a member's contributions are rated or acted upon."
+        },
+        {
+          "table": "topics",
+          "column": "reply_count",
+          "reason": "Incremented or decremented whenever a reply is added to or removed from the topic."
+        },
+        {
+          "table": "replies",
+          "column": "like_count",
+          "reason": "Incremented or decremented whenever a user likes or unlikes the reply."
+        }
+      ],
+      "tries": [
+        "completed"
+      ],
+      "inputTokens": 844,
+      "outputTokens": 1370
+    },
+    "clinic": {
+      "copies": [
+        {
+          "table": "appointments",
+          "column": "fee",
+          "sourceTable": "doctors",
+          "sourceColumn": "consultation_fee",
+          "through": "doctor_id",
+          "reason": "Snapshots the doctor's consultation fee at the time the appointment is created so later fee changes do not alter past appointments."
+        },
+        {
+          "table": "appointment_treatments",
+          "column": "price",
+          "sourceTable": "treatments",
+          "sourceColumn": "price",
+          "through": "treatment_id",
+          "reason": "Snapshots the treatment's price when recorded on an appointment so future price changes do not affect historical records."
+        },
+        {
+          "table": "invoices",
+          "column": "insurance_number",
+          "sourceTable": "patients",
+          "sourceColumn": "insurance_number",
+          "through": "patient_id",
+          "reason": "Snapshots the patient's insurance number when the invoice is issued so it remains unchanged if the patient updates their insurance later."
+        }
+      ],
+      "counters": [],
+      "tries": [
+        "completed"
+      ],
+      "inputTokens": 969,
+      "outputTokens": 1281
+    },
+    "weather": {
+      "copies": [],
+      "counters": [],
+      "tries": [
+        "completed"
+      ],
+      "inputTokens": 926,
+      "outputTokens": 1412
+    },
+    "tickets": {
+      "copies": [
+        {
+          "table": "tickets",
+          "column": "price_paid",
+          "sourceTable": "events",
+          "sourceColumn": "ticket_price",
+          "through": "event_id",
+          "reason": "Stores the event's ticket price at purchase time so later price changes do not alter past tickets."
+        }
+      ],
+      "counters": [
+        {
+          "table": "events",
+          "column": "seats_left",
+          "reason": "Decremented when tickets are sold and incremented if tickets are canceled or refunded."
+        },
+        {
+          "table": "vouchers",
+          "column": "remaining_value",
+          "reason": "Reduced by voucher_uses.amount each time the voucher is redeemed."
+        }
+      ],
+      "tries": [
+        "completed"
+      ],
+      "inputTokens": 938,
+      "outputTokens": 2450
+    },
+    "ledger": {
+      "copies": [
+        {
+          "table": "inv_hd",
+          "column": "disc_pct",
+          "sourceTable": "cust",
+          "sourceColumn": "disc_pct",
+          "through": "cust_no",
+          "reason": "Stores the customer's discount percentage at the time the invoice is created."
+        },
+        {
+          "table": "inv_ln",
+          "column": "descr",
+          "sourceTable": "art",
+          "sourceColumn": "descr",
+          "through": "art_no",
+          "reason": "Snapshots the article's description onto the invoice line so historical invoices stay unchanged."
+        },
+        {
+          "table": "inv_ln",
+          "column": "prc",
+          "sourceTable": "art",
+          "sourceColumn": "prc",
+          "through": "art_no",
+          "reason": "Snapshots the article's price onto the invoice line at the time of sale."
+        }
+      ],
+      "counters": [
+        {
+          "table": "art",
+          "column": "qty",
+          "reason": "Tracks stock on hand by adding restocks and subtracting quantities invoiced in inv_ln."
+        }
+      ],
+      "tries": [
+        "completed"
+      ],
+      "inputTokens": 879,
+      "outputTokens": 1292
+    }
+  }
+}

@@ -10,11 +10,13 @@ const asked = question('create table a (b int);');
 beforeEach(() => {
   vi.stubGlobal('fetch', send);
   vi.stubEnv('GEMINI_API_KEY', 'made-up-key');
+  vi.spyOn(console, 'log').mockReturnValue();
 });
 
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+  vi.restoreAllMocks();
   send.mockReset();
 });
 
@@ -44,6 +46,13 @@ it('sends the question, with the key only in a header', async () => {
 
 it('waits and tries again if there were too many requests', async () => {
   send.mockResolvedValueOnce(new Response('slow down', { status: 429 }));
+  send.mockResolvedValueOnce(Response.json(reply));
+  expect((await askGemini(asked, 0)).status).toBe('completed');
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
+it('tries again if no reply comes in time', async () => {
+  send.mockRejectedValueOnce(new DOMException('too slow', 'TimeoutError'));
   send.mockResolvedValueOnce(Response.json(reply));
   expect((await askGemini(asked, 0)).status).toBe('completed');
   expect(send).toHaveBeenCalledTimes(2);
