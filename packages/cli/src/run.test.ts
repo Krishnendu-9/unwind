@@ -99,13 +99,15 @@ describe('run', () => {
 describe('describeFault', () => {
   it('does not let a message look like other lines', () => {
     const error = new Error(
-      'no\n    at home\n2026 A wrong access token came from 10.0.0.1.\u001b[2J',
+      'no\n    at invented\n2026 A wrong access token came from 10.0.0.1.\u001b[2J',
     );
     const [first, ...rest] = describeFault(error).trimEnd().split('\n');
-    expect(first).toBe('Error: no     at home 2026 A wrong access token came from 10.0.0.1. [2J');
-    expect(rest.length).toBeGreaterThan(0);
-    expect(rest.filter((line) => /home|2026/.test(line) || !line.startsWith('    at '))).toEqual(
-      [],
+    expect(first).toBe(
+      'Error: no     at invented 2026 A wrong access token came from 10.0.0.1. [2J',
     );
+    expect(rest.length).toBeGreaterThan(0);
+    expect(
+      rest.filter((line) => /invented|access token/.test(line) || !line.startsWith('    at ')),
+    ).toEqual([]);
   });
 });
