@@ -19,7 +19,7 @@ can, looks for places where the mistake **spread**, and asks a person when it is
 > Unwind never silently overwrites later work. It tells you what it put back, what it left alone and
 > why. It can't see actions that never happened because of the mistake, and it says so.
 
-**Status:** a working first version, tested on PostgreSQL 16. It hasn't been used in production.
+**Status:** a working first version, tested on PostgreSQL 16, 17 and 18. It hasn't been used in production.
 
 ## Try it in 5 minutes
 
@@ -88,6 +88,29 @@ await runAction(pool, { label: 'New delivery of red shoes', actor: 'priya' }, (t
 Other languages can set `unwind.label`, `unwind.actor` and `unwind.source` (to `app`) with
 `set_config(…, true)` at the start of the transaction.
 
+The log keeps whole rows. If a table has secrets, keep them out right after you start to track it:
+
+```
+npx unwind rules add redact users.password_hash
+npx unwind scrub users.password_hash     # takes out what was already logged
+```
+
+An undo can't put such values back, and the preview says so.
+
+### Approve the app's own code
+
+Triggers, constraints and defaults run with the rights of whoever changes a row, and so with
+Unwind's rights during an undo. If they belong to someone with fewer rights, an undo is refused until
+a member of `unwind_owner` has read and approved them:
+
+```
+npx unwind trust                                # lists them
+npx unwind trust "function public.touch()"      # shows the code, then asks
+```
+
+A changed function needs a new approval. Nothing is needed if the same person set up Unwind and owns
+the app's tables and functions.
+
 ### Undo from the command line
 
 ```
@@ -106,17 +129,22 @@ npx unwind apply 12 --answers undo.json --yes
 
 ### On a web page
 
-People who don't use a terminal can undo a mistake in the browser. Choose an access token and start
-the page, here in PowerShell:
+People who don't use a terminal can undo a mistake in the browser. Add an account for each person,
+and start the page:
 
-```powershell
-$env:UNWIND_ADMIN_TOKEN = node -p "crypto.randomUUID()"
-$env:UNWIND_ADMIN_TOKEN   # shows it, to sign in with
+```
+npx unwind user add asha --role operator   # shows the access token to sign in with, only once
 npx unwind serve
 ```
 
-Then open http://127.0.0.1:4680. Only your own computer can reach it. Whoever has the token can undo
-anything, so read [the limits](docs/limits.md#the-web-page) before you use `--host` to let others in.
+A `viewer` sees actions and previews, an `operator` can also undo, and an `admin` also manages the
+rules. Everything that someone undoes is logged under the name of their account.
+`npx unwind user remove asha` ends it at once.
+
+Then open http://127.0.0.1:4680. Only your own computer can reach it. Read
+[the limits](docs/limits.md#the-web-page) before you use `--host` to let others in.
+After 10 wrong tokens within a minute, an address has to wait. If a server with HTTPS passes the
+requests on, name it with `--proxy <address>`, so that Unwind can tell the people behind it apart.
 The page uses an [HTTP API](packages/server/README.md) that your own programs can use too.
 
 ### Reporting what was refused
@@ -158,24 +186,40 @@ A suggestion does nothing until a person approves it, and AI never decides anyth
 [a small test](docs/results.md#can-an-ai-find-the-copies-and-counters) it found all 30 links in ten
 tidy, made-up schemas. Expect it to do worse on a real database.
 
+### Updating
+
+After installing a newer version, run `npx unwind init` again. It keeps the log and the rules.
+
 ### Looking after the log
 
-`prune` deletes old actions from the log, and `forget` erases one row's data from it. Every command
-explains itself with `--help`.
+`prune` deletes old actions from the log, `forget` erases one row's data from it, and `scrub` takes out
+one column's values. Every command explains itself with `--help`.
 
-| Exit code | Meaning                                                  |
-| --------- | -------------------------------------------------------- |
-| 0         | Done. For `plan`: there are no questions                 |
-| 2         | Wrong usage                                              |
-| 3         | Questions need answers                                   |
-| 4         | Something changed after the preview. Nothing was written |
-| 5         | Failed or stopped. For `doctor`: a problem was found     |
+To notice if somebody changes the log itself, seal it regularly, such as every hour:
+
+```
+npx unwind seal --to seals.txt          # adds one line, and holds no data
+npx unwind verify --against seals.txt   # exits with 5 if the log no longer fits
+```
+
+Keep that file where nobody with rights on this database can change it. Without it, someone with full
+rights could change the log and seal it again. [The limits](docs/limits.md#sealing-the-log) say what
+this can't show.
+
+| Exit code | Meaning                                                           |
+| --------- | ----------------------------------------------------------------- |
+| 0         | Done. For `plan`: there are no questions                          |
+| 2         | Wrong usage                                                       |
+| 3         | Questions need answers                                            |
+| 4         | Something changed after the preview. Nothing was written          |
+| 5         | Failed or stopped. For `doctor` and `verify`: a problem was found |
 
 ## Read more
 
 - [Design](docs/design.md): how it works
 - [Limits](docs/limits.md): what it can't see or do
 - [Results](docs/results.md): how often it is right, and what it costs
+- [Security](SECURITY.md): who could attack it, what stops them, and the tests that try
 - [Decisions](docs/decisions.md): what was chosen, and why
 
 ## Development
@@ -188,7 +232,8 @@ npm test
 ```
 
 `npm test` starts a temporary PostgreSQL 16 container and removes it afterwards.
-`npm run test:unit` runs only the tests that don't need Docker.
+`npm run test:unit` runs only the tests that don't need Docker. To test on another version, set
+`POSTGRES_VERSION` first, in PowerShell with `$env:POSTGRES_VERSION = '18'`.
 
 Random histories check that an undo gives the same data as if the mistake had never happened. See
 [docs/results.md](docs/results.md) for how often it does, when it doesn't, and what tracking costs.

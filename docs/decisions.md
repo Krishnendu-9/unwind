@@ -22,7 +22,7 @@ Each entry says what was chosen, what else was considered, and why.
 ### 4. Refuse servers older than PostgreSQL 16
 
 **Chosen:** check the version and stop with a clear error. **Alternative:** try to run, and fail later on whatever is missing.
-**Why:** we only test on 16, so running on an older server would be an untested claim about someone's data.
+**Why:** we only test on 16, so running on an older server would be an untested claim about someone's data. Since decision 140, 17 and 18 are tested too.
 
 ### 5. Tests and type checks read the TypeScript source, not the build
 
@@ -412,12 +412,12 @@ Each entry says what was chosen, what else was considered, and why.
 ### 78. One access token, which the page sends itself
 
 **Chosen:** a token of at least 16 characters from `UNWIND_ADMIN_TOKEN`. The page sends it in a header and remembers it until the tab is closed. **Alternative:** a cookie.
-**Why:** browsers add cookies to requests that other websites start, so another page could trigger an undo. They never add this header by themselves. The server also listens on this computer only, unless told otherwise.
+**Why:** browsers add cookies to requests that other websites start, so another page could trigger an undo. They never add this header by themselves. The server also listens on this computer only, unless told otherwise. Decision 132 replaced the one token with an account for each person. The header stayed.
 
 ### 79. A name is written down, not proven
 
 **Chosen:** the page asks for a name and logs it with each undo. **Alternative:** user accounts.
-**Why:** with one shared token, nobody can prove who they are. The name helps colleagues who trust each other. Accounts are a project of their own.
+**Why:** with one shared token, nobody can prove who they are. The name helps colleagues who trust each other. Accounts are a project of their own. Decision 132 added them later.
 
 ### 80. One place for the wording
 
@@ -544,3 +544,223 @@ Each entry says what was chosen, what else was considered, and why.
 
 **Chosen:** a row without a name of its own, such as an order, is shown as its customer and product, found through the foreign keys. **Alternative:** a setting for each table, or only the key, as decision 81 left it.
 **Why:** trying the page as a new user showed that nobody can decide about "id 3". The database already knows what the order belongs to. Only the rows on the screen are looked up, and tables that the user may not read are left out.
+
+### 104. The log may lack a value, but it always says so
+
+**Chosen:** if `to_jsonb` refuses a row, store it column by column and name the columns that didn't fit. **Alternative:** store `json` columns as text, or let the write fail.
+**Why:** PostgreSQL accepts `"\u0000"` in `json` and not in `jsonb`, so tracking a table made the app's own writes fail. That is the worst thing a log can do. Storing text would change the form of every entry for a very rare case.
+
+### 105. Skip strings without a regular expression
+
+**Chosen:** find the end of each string with `indexOf`. **Alternative:** a limit on the size of values.
+**Why:** the expression that skipped a whole string ran out of stack on about 8 MB, so the preview failed because of a column that the mistake had not even touched.
+
+### 106. Refuse when rows can be hidden
+
+**Chosen:** ask PostgreSQL whether row-level security applies to the current user, and stop unless a policy is plainly `true`. **Alternative:** read the rows as the owner of the log, who might see everything.
+**Why:** a hidden row was reported as deleted, which is a wrong statement in a preview that people rely on. Reading as someone else would show the user rows that the policies keep from them.
+
+### 107. Redact by column number
+
+**Chosen:** a `redact` rule names a column, and the trigger remembers its number. The rule is renamed together with the column. **Alternative:** compare names in the trigger.
+**Why:** after a rename, comparing names would write the secret into the log without any sign of it. Other rules only do nothing then, which the preview mentions.
+
+### 108. Only the owner of the log decides what stays out
+
+**Chosen:** adding, approving or rejecting a `redact` rule needs `unwind_owner`, and the web page's API doesn't offer it. **Alternative:** let the operator manage it like the other rules.
+**Why:** whoever can redact a column can make changes to it impossible to undo, and whoever can reject the rule can bring secrets into the log.
+
+### 109. Say what redacting costs, and refuse where it breaks an undo
+
+**Chosen:** a changed value that isn't in the log is a question with "leave it" as the only answer, and keys, links, counters and copies can't be redacted. **Alternative:** store a hash of the value, to see at least whether it changed back.
+**Why:** a hash of something short, such as a phone number, can be guessed by trying them all.
+
+### 110. Cleaning the old entries is a separate step
+
+**Chosen:** adding the rule only counts older entries, and `scrub` changes them after a question. **Alternative:** do both at once.
+**Why:** it can't be reversed, and it takes away the possibility to undo older changes to that column.
+
+### 111. Write down who was connected
+
+**Chosen:** store `session_user` with every action, next to the name that the app gives. **Alternative:** check the name, or trust it.
+**Why:** the app can write any name, and `set role` doesn't change `session_user`. It is a fact for an investigation, and not a login for people. That would need accounts.
+
+### 112. The database confirms an undo itself
+
+**Chosen:** `finish_undo` compares what the triggers logged for this transaction with what they logged for the mistake, and refuses if a claimed value isn't back or a change isn't mentioned. **Alternative:** trust the plan that the caller sends, because only our code calls the function.
+**Why:** whoever has the operator's connection can call it too. Changing one unrelated row was enough to mark any action as undone, and after that nobody could undo it for real.
+
+### 113. An undo is closed once it is recorded
+
+**Chosen:** after `finish_undo`, the same transaction can't change a tracked row or finish another undo. **Alternative:** check again at commit with a deferred trigger.
+**Why:** otherwise the mistake could be put back right after the check. A deferred trigger doesn't help, because the caller can make it run early.
+
+### 114. Work out twice what an action did
+
+**Chosen:** the database follows rows through changed keys in SQL, as the planner does in TypeScript, and a test with random histories compares the two. **Alternative:** let the caller send the result.
+**Why:** the caller is the one being checked. The price is the same logic in two places, and a difference would refuse an honest undo. The test found one such case, where two rows had exchanged keys.
+
+### 115. Choose how PostgreSQL runs the check
+
+**Chosen:** turn off nested loops and JIT compilation inside the two functions. **Alternative:** leave it to the planner of PostgreSQL.
+**Why:** the changes to compare were made a moment ago, so there are no statistics about them. PostgreSQL expected one row and compared every row with every other, which took 14 seconds for 5,000 rows while they were locked. Now 20,000 rows take 2 to 4 seconds, about a seventh of the whole undo.
+
+### 116. Don't run code of people with fewer rights
+
+**Chosen:** before writing, look for code on the tables that belongs to someone who would gain by running it as the operator, and refuse until it is approved. **Alternative:** warn, as before, or write as the owner of the table.
+**Why:** a trigger on a table read the whole log in a test, as soon as someone undid a mistake there. A warning asks the wrong person, because the operator can't judge it. Writing as the owner needs the right to become the owner, and a trigger can switch back.
+
+### 117. Look at every kind of code, not only triggers
+
+**Chosen:** follow PostgreSQL's own list of dependencies from a table, and read the functions in its stored expressions. **Alternative:** check the triggers.
+**Why:** a check constraint with the built-in function `query_to_xml` runs any SQL, without any function of the app. A check that leaves that out only looks safe. Harmless expressions, such as `now()` or `length(name) > 0`, need no approval.
+
+### 118. Approve a version, and look twice
+
+**Chosen:** an approval holds a hash of the code and its owner. After writing, Unwind compares again and rolls back if anything was replaced, even if it was put back. **Alternative:** trust a function by its name, or trust a person.
+**Why:** otherwise a harmless function could be approved and replaced afterwards. Trusting a person would mean trusting everything they will ever write.
+
+### 119. Ask nobody if there is nothing to gain
+
+**Chosen:** code of members of `unwind_owner`, and of anyone who already has all rights of the person who undoes, needs no approval. **Alternative:** approve all code.
+**Why:** they could approve it themselves or do the same directly. In a small team, one person usually owns everything, and would only learn to click yes.
+
+### 120. The log never calls a cast of the app
+
+**Chosen:** the capture trigger leaves out columns whose type has the app's own cast to `json`. **Alternative:** approve these casts too.
+**Why:** `to_jsonb` uses such a cast, and the trigger runs as the owner of the log. Whoever could create a type and use it in a tracked table could have rewritten the log with a normal update. Such casts are very rare, so leaving the column out costs little. Looking for them for every row makes recording about 10% slower.
+
+### 121. Make a guesser wait, even with the right token
+
+**Chosen:** after 10 wrong tokens within a minute, everything from that address is refused until the minute is over. **Alternative:** refuse only wrong tokens, so that nobody is locked out.
+**Why:** if the right token still worked, a guesser would notice when they found it, and the limit would do nothing. The price is that people who share an address can lock each other out for a minute.
+
+### 122. A request without a token is not a guess
+
+**Chosen:** count only requests that carry a token. **Alternative:** count every request that is turned away.
+**Why:** any web site can make a visitor's browser send requests to an address on their own computer, but not with a token. If these counted, opening the wrong page would lock someone out of their own Unwind.
+
+### 123. Count networks, and believe only a named proxy
+
+**Chosen:** an IPv6 network of the usual size for one customer counts as one address, and `X-Forwarded-For` counts only if it comes from an address given with `--proxy`. **Alternative:** count single addresses, and read the header whenever it is there.
+**Why:** otherwise a guesser could look like someone new for every request, by changing the address or by writing another one into the header.
+
+### 124. Write the limiter ourselves
+
+**Chosen:** about 60 lines that keep the counts in memory, for at most 10,000 addresses. **Alternative:** the package `@fastify/rate-limit`, or counts in the database.
+**Why:** the package is made for counting requests. This has to count wrong tokens by the rules above, which would be our own code either way. Counting in the database would let a guesser make the shop's database work. Unwind runs as one process, so nothing has to be shared.
+
+### 125. Refuse tokens that are easy to guess
+
+**Chosen:** count the characters that don't follow from the one before, and refuse a token with fewer than nine. **Alternative:** only a minimum length, or rules such as "one digit and one capital letter".
+**Why:** sixteen times the letter a was long enough. Rules about kinds of characters refuse good random tokens and accept `Password12345678`. This check finds only the plainest mistakes, so the help still recommends a random token.
+
+### 126. Drop refusal reports that are too many, and say so
+
+**Chosen:** keep 10,000 reports within an hour, note the hour in which more came, and mention it in the preview. **Alternative:** return an error to the app, or keep everything.
+**Why:** a visitor can cause a refusal as often as they like, and each one was stored with a text of any length. An error would disturb the app while it is explaining the refusal to a person. Leaving reports out silently would make the number in the preview wrong.
+
+### 127. A primary key is a unique value too
+
+**Chosen:** before putting an old key back, check whether another row has it, and let that row move first. **Alternative:** leave it to the database to refuse, as before.
+**Why:** the planner did this for every unique column except the primary key, so the preview offered undos that then failed. The random test for decision 114 found it after rows had moved up one after the other. It now also fails if any undo that was offered can't be carried out.
+
+### 128. Work on two previews at a time
+
+**Chosen:** the server works on two previews or undos at once, lets 20 wait and refuses more. Someone who already has one running lets others go first, and whoever leaves loses their place. **Alternative:** start everything at once, as before.
+**Why:** twelve previews of a 20,000-row mistake made the list of actions wait for up to 45 seconds. They all shared one processor and all ten database connections. Now it is about a second, and the twelve are finished in 18 seconds instead of 62.
+
+### 129. Look for the slow line before adding a queue
+
+**Chosen:** measure one preview first. A list was copied again for every row, which took 2.6 of the 3.9 seconds in which nothing else could run. **Alternative:** move the planner to a thread of its own.
+**Why:** a queue alone would only have hidden this. After the fix, the longest pause was 0.8 seconds. A thread would remove that too, but it needs its own database connections and has to send every plan across, so it isn't worth it yet.
+
+### 130. Leave very large actions to the command line
+
+**Chosen:** the server stops reading after 50,000 rows of any kind and names the command to use. **Alternative:** try, and hope that the memory is enough.
+**Why:** if the memory runs out, the server ends for everyone, and perhaps in the middle of someone's undo. Changed rows alone aren't enough to count, because one wrong price can have been copied into a million orders.
+
+### 131. Don't wait long for a locked table
+
+**Chosen:** when only reading, give up after 5 seconds if a table is locked. **Alternative:** wait, as PostgreSQL does.
+**Why:** only something like a migration locks a table against reading. Two previews that wait for it would take both places, and nobody else would get one.
+
+### 132. An account for each person
+
+**Chosen:** everyone has a token of their own, and the server writes the name of its account into the log. This replaces the shared token and the typed name (decisions 78 and 79), which the first plan had for version 1. **Alternative:** keep the shared token next to the accounts.
+**Why:** as long as a shared token works, its holder can undo something under a colleague's name, and nobody can be locked out alone. A name in the body of a request is refused and not ignored, so that no program believes it had an effect.
+
+### 133. Random tokens, and no passwords
+
+**Chosen:** Unwind makes a random token of 256 bits, shows it once and stores its SHA-256 hash. **Alternative:** passwords with a slow hash, or signing in through another service.
+**Why:** people choose passwords that can be guessed and use them elsewhere too. A slow hash protects weak secrets, and this one can't be found by trying. A service would be the better choice for a large company, but every small team would have to set one up first.
+
+### 134. Three roles, checked in the server
+
+**Chosen:** `viewer`, `operator` and `admin`, each with everything that the one before may do. **Alternative:** a database user for every person.
+**Why:** the database already limits what the server as a whole can do. A user for each person would need a password and rights on every table of the app for each of them. The price is that the roles only count on the web page.
+
+### 135. Only the owner of the log manages accounts
+
+**Chosen:** the server can ask whose token something is, but can't list, add or change accounts. That needs the command line and `unwind_owner`. **Alternative:** a page for admins.
+**Why:** someone who breaks into the server or steals an admin's token can't make themselves an account that stays.
+
+### 136. Count a guess before looking it up
+
+**Chosen:** an attempt counts as wrong until the database says that it is right. Requests with the same token at the same moment share one look. **Alternative:** count after the answer.
+**Why:** the token is now in the database, so checking takes a moment. In that moment 200 guesses could arrive together and all be looked up.
+
+### 137. Every attack has a test
+
+**Chosen:** [SECURITY.md](../SECURITY.md) lists attacks next to the test that tries each one, and another test checks that all of these exist. **Alternative:** a page of text about security.
+**Why:** a reader can check it instead of believing it, and it can't name a test that was renamed or removed. Writing it also found the holes behind the next two decisions.
+
+### 138. Show code for approval the way PostgreSQL reads it
+
+**Chosen:** `trust` starts a new line at a carriage return, writes characters that can't be seen as numbers, and warns about them. **Alternative:** replace them with spaces, as everywhere else.
+**Why:** a carriage return alone ends a comment in PostgreSQL. As a space, the code after it looked like part of the comment, and somebody would have approved it.
+
+### 139. Clean all output in one place
+
+**Chosen:** whatever the command line prints goes through one function that lets only text and new lines out. Text from the database is also kept on its own line where it is put together. **Alternative:** only the second.
+**Why:** one place had been forgotten, and a name in the app could clear the terminal of whoever undid something. In JSON, such characters are written as numbers, so that programs still get the exact value.
+
+### 140. Test on 17 and 18, and test what is new in them
+
+**Chosen:** CI runs all database tests on PostgreSQL 16, 17 and 18. A separate file tests what only newer versions can do, always on a PostgreSQL 18 of its own. **Alternative:** only run the existing tests on more versions.
+**Why:** the existing tests passed on 18 at once, and that proved little. They were written for 16, so none of them used a virtual column, a key with a period or a key that isn't enforced. Trying those by hand showed three mistakes. The worst was a `copy` rule on a virtual column, which was accepted and then never found a wrong copy.
+
+### 141. Treat a virtual column as not recorded
+
+**Chosen:** the log names it without a value, and rules that need the value are refused. **Alternative:** read the row again to get the value, or refuse to track such tables.
+**Why:** a trigger sees null there, and a log that says null is wrong. Reading again would only work for the new row, and cost every write something. An undo doesn't need the value.
+
+### 142. Updates in small numbers
+
+**Chosen:** Dependabot opens one pull request a month for small updates, and leaves out versions that need Node 22. CodeQL and `npm audit` also run every Monday. **Alternative:** separate pull requests, as soon as something is new.
+**Why:** many small pull requests are merged without reading them. Security updates come at once, whatever the schedule. The audit leaves out development tools, because nobody who uses Unwind installs them.
+
+### 143. Seal the log apart from the app's work
+
+**Chosen:** a command seals whatever is new, as often as someone wants. **Alternative:** give every change the hash of the one before, at the moment it is written.
+**Why:** for that, every transaction of the app would have to wait until the one before it has ended. The price is that a change to the log can't be noticed before the next seal.
+
+### 144. Keep one line outside the database
+
+**Chosen:** `seal` gives out a line, and `verify` compares with it and warns if there is none. **Alternative:** only store the seals in the database, or sign them with a key.
+**Why:** whoever can change the log can also make new seals. A key would have to be kept away from the same people, and could be stolen without anyone noticing. The line is no secret.
+
+### 145. A random number in every hash
+
+**Chosen:** each entry is hashed with a random number of its own, which `forget`, `prune` and `scrub` erase. **Alternative:** hash only the entry.
+**Why:** a phone number or an email can be found from its hash by trying them all (see also decision 109). Then `forget` wouldn't have forgotten anything.
+
+### 146. List removals instead of hiding them
+
+**Chosen:** the three commands record what they did, and only then do sealed entries count as removed on purpose. `verify` lists them and checks the numbers. **Alternative:** accept any entry that is missing, or never allow a removal after sealing.
+**Why:** erasing personal data has to stay possible. Someone could misuse `forget` to hide something, but not without it being listed with a name, a time and a table.
+
+### 147. Work out the hashes outside the database
+
+**Chosen:** `verify` reads the entries and hashes them in Node. **Alternative:** a function in the database that says whether all is well.
+**Why:** whoever changes the log could replace that function too. It takes longer: 11 to 17 seconds for 240,000 entries here.
