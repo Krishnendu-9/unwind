@@ -9,13 +9,43 @@ export type JsonText = string;
 /** One row: column name to value. */
 export type Cells = Readonly<Record<string, JsonText>>;
 
-const STRING_OR_NUMBER = /"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?/g;
-
-/** Rewrites numbers in one form, so that `10.00` and `10` give the same text. */
+/**
+ * Rewrites numbers in one form, so that `10.00` and `10` give the same text. Strings are skipped
+ * with indexOf, because a regular expression that matches a whole one fails on many megabytes.
+ */
 export function canonical(value: JsonText): JsonText {
-  return value.replace(STRING_OR_NUMBER, (token) =>
-    token.startsWith('"') || !token.includes('.') ? token : token.replace(/\.?0+$/, ''),
-  );
+  if (value.startsWith('"') || !value.includes('.')) {
+    return value;
+  }
+  let result = '';
+  let position = 0;
+  while (position < value.length) {
+    const quote = value.indexOf('"', position);
+    const start = quote === -1 ? value.length : quote;
+    result += value
+      .slice(position, start)
+      .replace(/\.\d+/g, (fraction) => fraction.replace(/\.?0+$/, ''));
+    position = quote === -1 ? start : endOfString(value, quote);
+    result += value.slice(start, position);
+  }
+  return result;
+}
+
+/** The position after the string that starts at `start`. */
+function endOfString(text: string, start: number): number {
+  let quote = text.indexOf('"', start + 1);
+  while (quote !== -1) {
+    let backslashes = 0;
+    while (text[quote - 1 - backslashes] === '\\') {
+      backslashes += 1;
+    }
+    // After an odd number of them, the quote belongs to the text.
+    if (backslashes % 2 === 0) {
+      return quote + 1;
+    }
+    quote = text.indexOf('"', quote + 1);
+  }
+  return text.length;
 }
 
 /** Whether two values are equal the way PostgreSQL compares jsonb. A missing value equals nothing. */
