@@ -1,5 +1,5 @@
 import { parseArgs } from 'node:util';
-import { describeError, InvalidAnswersError } from '@unwind/core';
+import { describeError, InvalidAnswersError, printable } from '@unwind/core';
 import pg from 'pg';
 import { UsageError } from './args.js';
 import { EXIT, Flags, type Command, type Io } from './command.js';
@@ -22,7 +22,8 @@ Exit codes: 0 done, 2 wrong usage, 3 questions need answers, 4 the preview is ou
 `;
 
 /** Runs one command and returns its exit code. */
-export async function run(args: readonly string[], io: Io): Promise<number> {
+export async function run(args: readonly string[], outside: Io): Promise<number> {
+  const io = onlyText(outside);
   const [name, ...rest] = args;
   if (name === '--help' || name === '-h' || name === 'help') {
     io.out(USAGE);
@@ -54,6 +55,24 @@ export async function run(args: readonly string[], io: Io): Promise<number> {
   } finally {
     await pool?.end();
   }
+}
+
+/**
+ * Lets nothing but text and new lines out. Much of what is printed comes from the app and its users,
+ * and a terminal obeys commands that are hidden in text.
+ */
+function onlyText({ out, err, ask, ...io }: Io): Io {
+  const clean = (text: string): string => text.split('\n').map(printable).join('\n');
+  return {
+    ...io,
+    out: (text) => {
+      out(clean(text));
+    },
+    err: (text) => {
+      err(clean(text));
+    },
+    ...(ask && { ask: (question: string) => ask(printable(question)) }),
+  };
 }
 
 function readArgs(

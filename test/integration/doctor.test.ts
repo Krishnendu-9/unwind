@@ -1,4 +1,15 @@
-import { doctor, install, renderDoctor, runMigration, track, type Finding } from '@unwind/core';
+import {
+  describeError,
+  doctor,
+  getAction,
+  install,
+  listActions,
+  plan,
+  renderDoctor,
+  runMigration,
+  track,
+  type Finding,
+} from '@unwind/core';
 import pg from 'pg';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act } from '../support/actions.js';
@@ -32,6 +43,26 @@ describe('doctor', () => {
     expect(report.log).toMatchObject({ actions: 1, changes: 1 });
     expect(report.log?.bytes).toBeGreaterThan(0);
     expect(renderDoctor(report)).toContain('No problems found.');
+  });
+
+  it('is not needed to learn that the database is older than the code', async () => {
+    const id = await act(pool, 'rahul', 'Add', "insert into customers (email) values ('a@b.test')");
+    // As it was before migration 010, which is also before the view of 016.
+    await pool.query(`
+      drop view unwind.log_entry;
+      alter table unwind.action drop column db_user;
+      alter table unwind.change drop column unrecorded`);
+    for (const attempt of [
+      () => listActions(pool),
+      () => getAction(pool, id),
+      () => plan(pool, id),
+    ]) {
+      const error: unknown = await attempt().then(
+        () => undefined,
+        (reason: unknown) => reason,
+      );
+      expect(describeError(error)).toContain('unwind init');
+    }
   });
 
   it('names untracked tables, and tables without a primary key', async () => {

@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { install, runAction, track } from '@unwind/core';
+import { addAccount, install, runAction, track } from '@unwind/core';
 import type { Pool } from 'pg';
 import { placeOrder } from './shop.js';
 
@@ -8,9 +8,9 @@ const read = (file: string): Promise<string> =>
 
 /**
  * Creates the shop with Unwind watching it, the first products and two old orders. Needs an
- * administrator. Does nothing if the shop is already there.
+ * administrator. Does nothing if the shop is already there. The token is for the visitor's account.
  */
-export async function setUp(pool: Pool): Promise<void> {
+export async function setUp(pool: Pool, token: string): Promise<void> {
   const { rows } = await pool.query<{ exists: boolean }>(
     "select to_regclass('public.products') is not null as exists",
   );
@@ -24,6 +24,7 @@ export async function setUp(pool: Pool): Promise<void> {
   }
   await pool.query(await read('rules.sql'));
   await pool.query(await read('roles.sql'));
+  await addAccount(pool, { name: 'Visitor', role: 'operator', token });
 
   await runAction(pool, { label: 'Add the first products', actor: 'Priya' }, (tx) =>
     tx.query(`

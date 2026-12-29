@@ -9,7 +9,13 @@ const FEW = 5;
 
 type Answers = Readonly<Record<string, Answer>>;
 
-export function PreviewPage({ api, id }: { api: Api; id: number }): React.JSX.Element {
+interface PreviewProps {
+  api: Api;
+  id: number;
+  mayUndo: boolean;
+}
+
+export function PreviewPage({ api, id, mayUndo }: PreviewProps): React.JSX.Element {
   const [preview, setPreview] = useState<PreviewView>();
   const [answers, setAnswers] = useState<Answers>({});
   const [outdated, setOutdated] = useState(false);
@@ -140,13 +146,18 @@ export function PreviewPage({ api, id }: { api: Api; id: number }): React.JSX.El
       {questions.length > 0 && (
         <section>
           <h2>
-            {questions.length === 1 ? 'You decide' : `You decide: ${questions.length} questions`}
+            {!mayUndo
+              ? 'What someone has to decide'
+              : questions.length === 1
+                ? 'You decide'
+                : `You decide: ${questions.length} questions`}
           </h2>
           {questions.map((question) => (
             <Question
               key={question.id}
               question={question}
               answer={answers[question.id]}
+              mayAnswer={mayUndo}
               onAnswer={(answer) => {
                 setAnswers((given) => ({ ...given, [question.id]: answer }));
               }}
@@ -156,7 +167,9 @@ export function PreviewPage({ api, id }: { api: Api; id: number }): React.JSX.El
       )}
 
       {problem !== undefined && <Problem>{problem} Nothing was changed.</Problem>}
-      {possible ? (
+      {!mayUndo ? (
+        <p>Your account may only look. Someone who may undo sees the same preview.</p>
+      ) : possible ? (
         <div className="decide">
           <button
             type="button"
@@ -226,18 +239,19 @@ function Sentences({ lines }: { lines: readonly string[] }): React.JSX.Element |
 interface QuestionProps {
   question: QuestionView;
   answer: Answer | undefined;
+  mayAnswer: boolean;
   onAnswer: (answer: Answer) => void;
 }
 
 /** No answer is chosen in advance, so that every one of them is somebody's decision. */
-function Question({ question, answer, onAnswer }: QuestionProps): React.JSX.Element {
+function Question({ question, answer, mayAnswer, onAnswer }: QuestionProps): React.JSX.Element {
   const { id, title, explanation, options, total } = question;
   return (
     <fieldset>
       <legend>{title}</legend>
       <p>{explanation}</p>
       <Rows {...question} undoneTitle="If put back" open={total <= FEW} />
-      {options.map(({ value, label }) => (
+      {(mayAnswer ? options : []).map(({ value, label }) => (
         <label key={value} className="choice">
           <input
             type="radio"

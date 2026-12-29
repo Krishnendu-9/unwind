@@ -15,6 +15,9 @@ export interface NewRefusal {
  * Records that the app refused something. If a mistake turns out to be the cause, the preview of its
  * undo says so. Call this after the refused transaction has ended. The database user must be a
  * member of `unwind_app`.
+ *
+ * Long texts are shortened, and after 10,000 reports within an hour, further ones aren't kept. The
+ * preview then says that some may be missing.
  */
 export async function recordRefusal(
   pool: Pool,

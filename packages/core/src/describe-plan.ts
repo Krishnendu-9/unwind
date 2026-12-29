@@ -11,6 +11,7 @@ import {
 } from './planner/describe.js';
 import type { Plan } from './planner/plan-types.js';
 import { rowKey } from './planner/snapshot.js';
+import { without } from './planner/fold.js';
 import { toJsonObject, type Cells } from './planner/values.js';
 import { inTransaction } from './transaction.js';
 
@@ -54,8 +55,19 @@ async function findNames(pool: Pool, actionId: number, shown: readonly RowRef[])
       const facts = await loadReadableTables(tx, [...new Set(unnamed.map(({ table }) => table))]);
       const current = new RowStore(tx, facts);
       await current.load(unnamed);
-      const ownName: NameOf = (table, pk) =>
-        logged(table, pk) ?? nameIn(current.found[rowKey(table, pk)] ?? {});
+      const ownName: NameOf = (table, pk) => {
+        const hidden = (facts[table]?.columns ?? []).filter(({ redacted }) => redacted);
+        const cells = current.found[rowKey(table, pk)] ?? {};
+        return (
+          logged(table, pk) ??
+          nameIn(
+            without(
+              cells,
+              hidden.map(({ name }) => name),
+            ),
+          )
+        );
+      };
 
       const parentsOf = ({ table, pk }: RowRef): RowRef[] => {
         const key = rowKey(table, pk);
@@ -99,5 +111,10 @@ async function loadReadableTables(
     [Object.keys(facts)],
   );
   const readable = new Set(rows.map(({ name }) => name));
-  return Object.fromEntries(Object.entries(facts).filter(([name]) => readable.has(name)));
+  return Object.fromEntries(
+    Object.entries(facts).filter(
+      ([name, { hidesRows, foreignCode }]) =>
+        readable.has(name) && !hidesRows && !foreignCode.some(({ onRead }) => onRead),
+    ),
+  );
 }

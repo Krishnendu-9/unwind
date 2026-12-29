@@ -23,7 +23,15 @@ import {
   type Snapshot,
 } from './snapshot.js';
 import type { JsonText } from './values.js';
-import { count, optionLabels, plain, QUESTIONS, showActors } from './words.js';
+import {
+  count,
+  describeForeignCode,
+  optionLabels,
+  plain,
+  QUESTIONS,
+  REFUSALS_MISSING,
+  showActors,
+} from './words.js';
 
 /** The extra facts the planner needs for this history. The loader looks them up. */
 export function neededProbes(history: History): Probe[] {
@@ -190,11 +198,11 @@ function groupQuestions(
     ]);
     const group = grouped.get(key) ?? { drafts: [], laterBy: [] };
     group.drafts.push(draft);
-    group.laterBy.push(...laterBy);
+    group.laterBy = group.laterBy.concat(laterBy);
     grouped.set(key, group);
   }
 
-  const asks: AskItem[] = [];
+  const asks: AskItem[][] = [];
   const groups: QuestionGroup[] = [];
   for (const group of grouped.values()) {
     const [first] = group.drafts;
@@ -214,7 +222,7 @@ function groupQuestions(
       write: draft.write,
       laterBy: [...new Set(draft.laterBy)].map((id) => actorRef(id, snapshot)),
     }));
-    asks.push(...items);
+    asks.push(items);
     groups.push({
       id: groupId,
       title: QUESTIONS[reason].title(
@@ -228,7 +236,7 @@ function groupQuestions(
       defaultAnswer: 'keep',
     });
   }
-  return { asks, groups };
+  return { asks: asks.flat(), groups };
 }
 
 function actorRef(actionId: number, snapshot: Snapshot): ActorRef {
@@ -244,7 +252,7 @@ function findKeptChanges(rows: readonly FoldedRow[], snapshot: Snapshot): KeptCh
   const kept = new Map<string, KeptChange>();
   const laterByRow = indexByRow(snapshot.laterChanges);
   for (const row of rows) {
-    const undone = new Set(netChangedColumns(row));
+    const undone = new Set([...netChangedColumns(row), ...row.unrecordedChanges]);
     if (!row.before || !row.after) {
       continue;
     }
@@ -322,13 +330,34 @@ function findWarnings(
       `These app triggers will run during the undo: ${names(triggers)}. Check they're safe.`,
     );
   }
-  const unchecked = [...written]
-    .filter(([, ops]) => ops.has('I') || ops.has('U'))
-    .flatMap(([table]) => snapshot.tables[table]?.uncheckedIndexes ?? []);
+  const foreign = [...written.keys()].flatMap((table) => snapshot.tables[table]?.foreignCode ?? []);
+  if (foreign.length > 0) {
+    add('untrusted_code', `${describeForeignCode(foreign)}. Until then, the undo is refused.`);
+  }
+  const unchecked = [...written].flatMap(([table, ops]) => {
+    const { uncheckedIndexes = [], uncheckedKeys = [] } = snapshot.tables[table] ?? {};
+    return ops.has('I') || ops.has('U') ? [...uncheckedIndexes, ...uncheckedKeys] : uncheckedKeys;
+  });
   if (unchecked.length > 0) {
     add(
       'unchecked_index',
       `Unwind can't check these constraints in advance: ${names(unchecked)}. If one is broken, the whole undo stops and nothing changes.`,
+    );
+  }
+
+  const incomplete = rows
+    .filter(({ before, after }) => !before || !after)
+    .flatMap(({ table, unrecorded }) => {
+      // PostgreSQL works out a generated column again.
+      const columns = snapshot.tables[table]?.columns ?? [];
+      return unrecorded
+        .filter((column) => !columns.some(({ name, generated }) => name === column && generated))
+        .map((column) => `${table}.${column}`);
+    });
+  if (incomplete.length > 0) {
+    add(
+      'not_recorded',
+      `The log doesn't hold ${names(incomplete)}. Once such a row is deleted, it can only come back without that.`,
     );
   }
 
@@ -361,6 +390,9 @@ function findWarnings(
 
   if (snapshot.refusals.length > 0) {
     add('refused', describeRefusals(snapshot.refusals));
+  }
+  if (snapshot.refusalsMissing) {
+    add('refused', REFUSALS_MISSING);
   }
 
   for (const { table, changes, own } of snapshot.erasures) {
@@ -431,7 +463,7 @@ function isCoveredByRule(snapshot: Snapshot, table: string, column: string): boo
       false) ||
     snapshot.rules.some(
       (rule) =>
-        (rule.table === table && rule.column === column) ||
+        (rule.kind !== 'redact' && rule.table === table && rule.column === column) ||
         (rule.sourceTable === table && rule.sourceColumn === column),
     )
   );

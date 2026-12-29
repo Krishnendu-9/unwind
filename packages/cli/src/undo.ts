@@ -2,6 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import {
   apply,
   plan,
+  printable,
   renderPlan,
   renderResult,
   type Answer,
@@ -39,7 +40,7 @@ export const planCommand: Command = {
       const preview = await plan(pool, id);
       out(
         flags.has('json')
-          ? `${JSON.stringify(preview, null, 2)}\n`
+          ? `${toJson(preview)}\n`
           : renderPlan(preview, { expand: flags.has('expand') }),
       );
       const file = flags.text('save');
@@ -76,7 +77,7 @@ export const applyCommand: Command = {
         err(
           [
             'Nothing was changed. These questions need an answer first:',
-            ...decided.open.map(({ id: question, title }) => `  [${question}] ${title}`),
+            ...decided.open.map(({ id: question, title }) => printable(`  [${question}] ${title}`)),
             file === undefined
               ? `Run: unwind plan ${id} --save answers.json`
               : `Fill them in with keep or restore in ${file}`,
@@ -111,6 +112,18 @@ export const applyCommand: Command = {
     };
   },
 };
+
+/** JSON may hold most control characters as they are. Written as numbers, they do nothing. */
+function toJson(value: unknown): string {
+  return JSON.stringify(value, null, 2).replace(/[^\n -~]/gu, (letter) =>
+    printable(letter) === letter
+      ? letter
+      : Array.from(
+          { length: letter.length },
+          (_, n) => `\\u${letter.charCodeAt(n).toString(16).padStart(4, '0')}`,
+        ).join(''),
+  );
+}
 
 function oneAction(args: readonly string[]): number {
   const [text, ...rest] = args;
@@ -179,7 +192,7 @@ async function save(path: string, { action, fingerprint, groups }: Plan): Promis
   };
   try {
     // An existing file may hold somebody's answers.
-    await writeFile(path, `${JSON.stringify(file, null, 2)}\n`, { flag: 'wx' });
+    await writeFile(path, `${toJson(file)}\n`, { flag: 'wx' });
   } catch (error) {
     throw error instanceof Error && 'code' in error && error.code === 'EEXIST'
       ? new Error(`${path} already exists. Choose another name, or delete it first.`)

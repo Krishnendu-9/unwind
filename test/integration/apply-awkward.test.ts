@@ -253,6 +253,59 @@ describe('when something gets in the way', () => {
     expect(await rowsOf('city')).toEqual([{ id: 1, country: 'IN' }]);
   });
 
+  describe.each(['', 'deferrable'])(
+    'puts rows back that moved to other keys (%s)',
+    (deferrable) => {
+      const undoMoves = async (...sql: string[]): Promise<string | undefined> => {
+        await pool.query(`
+        create table seat (id int primary key ${deferrable}, guest text);
+        insert into seat values (1, 'a'), (2, 'b'), (3, 'c')`);
+        await track(pool, 'seat');
+        const [mistake = '', ...later] = sql;
+        const id = await act(mistake);
+        for (const statement of later) {
+          await act(statement);
+        }
+        const { groups } = await plan(pool, id);
+        const answers = groups.flatMap((group) =>
+          group.options.some(({ value }) => value === 'restore')
+            ? [[group.id, 'restore'] as const]
+            : [],
+        );
+        return (await undo(id, Object.fromEntries(answers))).status;
+      };
+      const guests = async (): Promise<string | undefined> => {
+        const { rows } = await pool.query<{ all: string }>(
+          "select string_agg(id || guest, ' ' order by id) as all from seat",
+        );
+        return rows[0]?.all;
+      };
+
+      it.each([
+        ['update seat set id = 4 where id = 3; update seat set id = 3 where id = 1'],
+        ['update seat set id = 4 where id = 1; update seat set id = 1 where id = 3'],
+        ["update seat set id = 9 where id = 1; insert into seat values (1, 'new')"],
+        ['update seat set id = id + 10; update seat set id = id - 9'],
+      ])('after: %s', async (mistake) => {
+        expect(await undoMoves(mistake)).toBe('applied');
+        expect(await guests()).toBe('1a 2b 3c');
+      });
+
+      it('but not if the old key was given to another row later', async () => {
+        const moved = 'update seat set id = 9 where id = 1';
+        expect(await undoMoves(moved, "insert into seat values (1, 'new')")).toBe('unchanged');
+        expect(await guests()).toBe('1new 2b 3c 9a');
+      });
+
+      it('and explains that two rows cannot change places', async () => {
+        const exchange =
+          'update seat set id = 9 where id = 1; update seat set id = 1 where id = 3; update seat set id = 3 where id = 9';
+        await expect(undoMoves(exchange)).rejects.toThrow('would have to change places');
+        expect(await guests()).toBe('1c 2b 3a');
+      });
+    },
+  );
+
   it('does not offer to restore a key that PostgreSQL always chooses itself', async () => {
     const mistake = await act('delete from orders; update customers set id = default');
     const { groups } = await plan(pool, mistake);

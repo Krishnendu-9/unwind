@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { AskItem, Plan } from './plan-types.js';
 import { InvalidAnswersError } from './conflicts.js';
+import { without } from './fold.js';
 import { planUndo, writesToApply } from './plan.js';
 import type { Refusal } from './snapshot.js';
 import {
   action,
   change,
+  columns,
   foreignKey,
   later,
   pk,
@@ -146,6 +148,40 @@ describe('a primary key was changed', () => {
       rows: { products: [{ ...shoe, id: '50' }] },
     });
     expect(outline(plan)).toEqual(['ask key_changed products 50 id']);
+  });
+
+  it('waits until the row that has the old key now has given it back', () => {
+    // 1 became 2, and then 7 became 1.
+    const [first, second] = [shoe, { ...shoe, id: '7' }];
+    const input = {
+      changes: [
+        change(1, 'products', first, { ...first, id: '2' }),
+        change(2, 'products', second, { ...second, id: '1' }),
+      ],
+      rows: {
+        products: [
+          { ...first, id: '2' },
+          { ...second, id: '1' },
+        ],
+      },
+      found: { 'products(id)': [pk(1)] },
+    };
+    const ids = asks(planFor(input)).map(({ id }) => id);
+    const { writes } = writesToApply(snapshot(input), new Set(ids));
+    expect(writes.map((write) => [write.pk, write.step])).toEqual([
+      [pk(1), 0],
+      [pk(2), 1],
+    ]);
+  });
+
+  it('can only be left if another row has the old key', () => {
+    const plan = planFor({
+      changes: [change(1, 'products', shoe, { ...shoe, id: '50' })],
+      rows: { products: [{ ...shoe, id: '50' }] },
+      found: { 'products(id)': [pk(1)] },
+    });
+    expect(outline(plan)).toEqual(['ask unique_taken products 50 id']);
+    expect(plan.groups[0]?.options.map(({ value }) => value)).toEqual(['keep']);
   });
 
   it('is left alone if someone else changed the key later', () => {
@@ -411,13 +447,13 @@ describe('rows that point at each other', () => {
     teams: {
       ...TABLES.products,
       name: 'public.teams',
-      columns: ['id', 'leader_id'].map((name) => ({ name, generated: false, fixed: false })),
+      columns: columns('id', 'leader_id'),
       foreignKeys: [foreignKey('leader_id', 'people', { deferrable })],
     },
     people: {
       ...TABLES.products,
       name: 'public.people',
-      columns: ['id', 'team_id'].map((name) => ({ name, generated: false, fixed: false })),
+      columns: columns('id', 'team_id'),
       foreignKeys: [foreignKey('team_id', 'teams')],
     },
   });
@@ -649,6 +685,24 @@ describe('questions and warnings', () => {
     ]);
   });
 
+  it('says whose code nobody has approved, and makes a preview from before out of date', () => {
+    const one = { name: 'function public.touch()', owner: 'mallory', onRead: false };
+    const input = (
+      foreignCode: (typeof one)[],
+      table: 'products' | 'customers',
+    ): SnapshotInput => ({
+      changes: [priceMistake],
+      tables: { [table]: { ...TABLES[table], foreignCode } },
+      rows: { products: [wrongPrice] },
+    });
+    const plan = planFor(input([one], 'products'));
+    expect(plan.warnings.map(({ kind }) => kind)).toEqual(['untrusted_code']);
+    expect(plan.warnings[0]?.message).toContain('code of mallory');
+    expect(plan.fingerprint).not.toBe(planFor(input([], 'products')).fingerprint);
+    // This undo doesn't write to customers.
+    expect(planFor(input([one], 'customers')).warnings).toEqual([]);
+  });
+
   it('warns about columns that no rule mentions, and about rules that no longer fit', () => {
     const plan = planFor({
       changes: [priceMistake],
@@ -736,6 +790,61 @@ describe('a row that depends on a question', () => {
   });
 });
 
+describe('a value that is not in the log', () => {
+  const visible = without(shoe, ['description']);
+  const secret = { unrecorded: ['description'], unrecordedChanges: ['description'] };
+
+  it('is asked about if the action changed it, and the rest goes back', () => {
+    const plan = planFor({
+      changes: [{ ...change(1, 'products', visible, { ...visible, price: '99' }), ...secret }],
+      laterChanges: [later(2, 2, 'products.description', 1)],
+      rows: { products: [{ ...shoe, price: '99' }] },
+    });
+    expect(outline(plan)).toEqual([
+      'restore_value products 1 price',
+      'ask not_recorded products 1 description',
+    ]);
+    expect(asks(plan)[0]).toMatchObject({ write: null, laterBy: [{ actor: 'priya' }] });
+    expect(plan.kept).toEqual([]);
+  });
+
+  it('is not mentioned if the action left it alone, or if a rule says to ignore it', () => {
+    const wrong = change(1, 'products', visible, { ...visible, price: '99' });
+    const rows = { products: [{ ...shoe, price: '99' }] };
+    const untouched = { ...wrong, unrecorded: ['description'] };
+    expect(outline(planFor({ changes: [untouched], rows }))).toEqual([
+      'restore_value products 1 price',
+    ]);
+    const ignored = planFor({
+      changes: [{ ...wrong, ...secret }],
+      rules: [...RULES, rule('ignore', 'products.description')],
+      rows,
+    });
+    expect(outline(ignored)).toEqual(['restore_value products 1 price']);
+  });
+
+  it('may be missing from only some of the changes to a row', () => {
+    const plan = planFor({
+      changes: [
+        change(1, 'products', shoe, { ...shoe, description: '"A"' }),
+        { ...change(2, 'products', visible, { ...visible, price: '99' }), ...secret },
+      ],
+      rows: { products: [{ ...shoe, price: '99' }] },
+    });
+    expect(outline(plan)).toEqual([
+      'restore_value products 1 price',
+      'ask not_recorded products 1 description',
+    ]);
+  });
+
+  it('does not make a row that is already back look different', () => {
+    const gone = { ...change(1, 'products', visible, null), unrecorded: ['description'] };
+    expect(outline(planFor({ changes: [gone], rows: { products: [shoe] } }))).toEqual([
+      'note already_back products 1',
+    ]);
+  });
+});
+
 describe('attempts that were refused later', () => {
   const at = '2026-12-28T12:00:00Z';
   const refusal = (label: string, reason: string | null = null): Refusal => ({
@@ -756,6 +865,19 @@ describe('attempts that were refused later', () => {
     expect(warn(['A', 'B', 'C', 'C', 'D', 'E'].map((label) => refusal(label)))).toContain(
       '6 attempts involving the same rows were refused later, and this action may be the reason: C, 2 times; A; B; and 2 more.',
     );
+  });
+
+  it('may be incomplete, which is said even if none is known', () => {
+    const { warnings, fingerprint } = planFor({ ...base, refusalsMissing: true });
+    expect(warnings).toEqual([
+      ...planFor(base).warnings,
+      {
+        kind: 'refused',
+        message:
+          'Some reports were not kept, because the app reported too many refusals at that time. More attempts may have been refused because of this action.',
+      },
+    ]);
+    expect(fingerprint).toBe(planFor(base).fingerprint);
   });
 
   it('do not change the fingerprint', () => {

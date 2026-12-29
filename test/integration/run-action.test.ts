@@ -41,6 +41,17 @@ describe('runAction', () => {
     expect(changes.map((change) => change.action_id)).toEqual(Array(3).fill(actions[0]?.id));
   });
 
+  it('writes down the database user, whatever name the app gives', async () => {
+    await runAction(shop.appPool, { label: 'x', actor: 'priya' }, (tx) =>
+      tx.query('set local role none; update products set price = 9'),
+    );
+    const { rows } = await shop.pool.query(
+      `select actor, db_user from unwind.action order by id desc limit 1`,
+    );
+    const { username } = new URL(shop.appUrl);
+    expect(rows).toEqual([{ actor: 'priya', db_user: username }]);
+  });
+
   it('does not leak the label into the next transaction on the same connection', async () => {
     await runAction(single, details, (tx) => tx.query('update products set price = 6'));
     await single.query('update products set price = 7');

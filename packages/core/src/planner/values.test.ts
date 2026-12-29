@@ -17,10 +17,20 @@ describe('sameValue', () => {
     ['10', '"10"'],
     ['"1.0"', '"1"'],
     ['"say \\"1.0\\""', '"say \\"1\\""'],
+    ['{"a": "x\\\\", "b": "1.0"}', '{"a": "x\\\\", "b": "1"}'],
+    ['["\\"", "1.0"]', '["\\"", "1"]'],
     ['9007199254740993', '9007199254740992'],
     ['null', '0'],
   ])('treats %s and %s as different', (a, b) => {
     expect(sameValue(a, b)).toBe(false);
+  });
+
+  it('compares very long texts', () => {
+    const long = 'a'.repeat(12 * 1024 * 1024);
+    // Not toEqual, which would print them.
+    expect(sameValue(`"${long}"`, `"${long}"`)).toBe(true);
+    expect(sameValue(`{"a": "${long}", "n": 1.0}`, `{"a": "${long}", "n": 1}`)).toBe(true);
+    expect(sameValue(`{"a": "${long}1.0"}`, `{"a": "${long}1"}`)).toBe(false);
   });
 
   it('never treats a missing value as equal', () => {

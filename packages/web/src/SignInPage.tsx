@@ -1,15 +1,27 @@
 import { useState } from 'react';
-import type { Session } from './api.js';
+import { messageOf, signIn, type Session } from './api.js';
 
 interface Props {
-  refused: boolean;
+  problem: string | undefined;
   onSignIn: (session: Session) => void;
 }
 
-export function SignInPage({ refused, onSignIn }: Props): React.JSX.Element {
-  const [name, setName] = useState('');
+export function SignInPage({ problem: earlier, onSignIn }: Props): React.JSX.Element {
   const [token, setToken] = useState('');
-  const ready = name.trim() !== '' && token.trim() !== '';
+  const [problem, setProblem] = useState(earlier);
+  const [busy, setBusy] = useState(false);
+  const typed = token.trim();
+
+  async function enter(): Promise<void> {
+    setBusy(true);
+    try {
+      onSignIn(await signIn(typed));
+    } catch (error) {
+      setProblem(messageOf(error));
+      setBusy(false);
+    }
+  }
+
   return (
     <main className="narrow">
       <h1>Unwind</h1>
@@ -17,23 +29,11 @@ export function SignInPage({ refused, onSignIn }: Props): React.JSX.Element {
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          if (ready) {
-            onSignIn({ name: name.trim(), token: token.trim() });
+          if (typed !== '' && !busy) {
+            void enter();
           }
         }}
       >
-        <label>
-          Your name
-          <input
-            value={name}
-            maxLength={100}
-            autoComplete="name"
-            onChange={(event) => {
-              setName(event.target.value);
-            }}
-          />
-          <small>It is written down next to everything you undo.</small>
-        </label>
         <label>
           Access token
           <input
@@ -44,14 +44,14 @@ export function SignInPage({ refused, onSignIn }: Props): React.JSX.Element {
               setToken(event.target.value);
             }}
           />
-          <small>Whoever started Unwind has it.</small>
+          <small>It is yours alone. Whatever you undo is written down under your name.</small>
         </label>
-        {refused && (
+        {problem !== undefined && (
           <p role="alert" className="problem">
-            This access token is not right.
+            {problem}
           </p>
         )}
-        <button type="submit" disabled={!ready}>
+        <button type="submit" disabled={typed === '' || busy}>
           Continue
         </button>
       </form>

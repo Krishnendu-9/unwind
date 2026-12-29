@@ -38,7 +38,9 @@ export function renderPlan(plan: Plan, options: RenderOptions = {}): string {
   for (const group of groupWrites(writesOf(plan))) {
     lines.push(`✅ ${group.text}`);
     if (options.expand) {
-      lines.push(...group.items.map((item) => `     ${showKey(item.pk)}${describeChange(item)}`));
+      for (const item of group.items) {
+        lines.push(`     ${showKey(item.pk)}${describeChange(item)}`);
+      }
     }
   }
   for (const { text, at } of groupKept(plan)) {
@@ -70,8 +72,9 @@ export function renderPlan(plan: Plan, options: RenderOptions = {}): string {
     lines.push(`     ${choices.join('; ')}`);
   }
 
-  lines.push(...describeNotes(plan).map((note) => `ℹ️  ${note}`));
-  lines.push(...warnings.map(({ message }) => `ℹ️  ${message}`));
+  for (const note of [...describeNotes(plan), ...warnings.map(({ message }) => message)]) {
+    lines.push(`ℹ️  ${note}`);
+  }
   if (items.length === 0) {
     lines.push('There is nothing to undo.');
   }

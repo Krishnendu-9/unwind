@@ -33,6 +33,7 @@ const SHOP_SCHEMA = `
 export interface Shop extends TestDatabase {
   /** Connects as an ordinary app role: it can write to the shop but owns nothing. */
   appPool: pg.Pool;
+  appUrl: string;
 }
 
 /** Creates a made-up shop in a fresh database, with Unwind installed and every table tracked. */
@@ -59,6 +60,7 @@ export async function createShop(): Promise<Shop> {
   return {
     ...db,
     appPool,
+    appUrl: appUrl.href,
     drop: async () => {
       await appPool.end();
       await db.pool.query(`drop owned by ${quotedRole}`);

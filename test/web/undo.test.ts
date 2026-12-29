@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { addAccount, removeAccount } from '@unwind/core';
 import type pg from 'pg';
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -20,7 +21,6 @@ let stop: () => Promise<void>;
 let complaints: string[];
 
 async function signIn(secret = token): Promise<void> {
-  await page.getByLabel('Your name').fill('Asha');
   await page.getByLabel('Access token').fill(secret);
   await page.getByRole('button', { name: 'Continue' }).click();
 }
@@ -40,7 +40,8 @@ beforeEach(async () => {
     insert into products (name, category, price, stock) values
       ('Red shoe', 'shoes', 10, 100), ('Blue shoe', 'shoes', 20, 100), ('Hat', 'hats', 5, 100);
     insert into customers (email) values ('asha@example.test'), ('ben@example.test')`);
-  ({ address, stop } = await serveUnwind(shop.url, token));
+  await addAccount(pool, { name: 'Asha', role: 'operator', token });
+  ({ address, stop } = await serveUnwind(shop.url));
   page = await browser.newPage();
   page.setDefaultTimeout(10_000);
   complaints = [];
@@ -233,6 +234,45 @@ describe('the web page', () => {
     expect(await page.evaluate('sessionStorage.length')).toBe(0);
   });
 
+  it('explains that someone has to wait after too many wrong tokens', async () => {
+    for (let n = 0; n < 10; n++) {
+      await fetch(`${address}/api/actions`, { headers: { authorization: 'Bearer wrong' } });
+    }
+    await signIn();
+    await page
+      .getByRole('alert')
+      .getByText(/Too many wrong access tokens.*Try again in/)
+      .waitFor();
+    // It stays in the field, so there is no need to type it again after waiting.
+    expect(await page.getByLabel('Access token').inputValue()).toBe(token);
+  });
+
+  it('says who is signed in, and shows someone who may only look no way to undo', async () => {
+    await wrongPrice();
+    await signIn();
+    await page.getByText('Asha (operator)').waitFor();
+    await page.getByRole('button', { name: 'Sign out' }).click();
+
+    await signIn(await addAccount(pool, { name: 'Vera', role: 'viewer' }));
+    await page.getByText('Vera (viewer)').waitFor();
+    await openPreview();
+    const text = await page.locator('main').innerText();
+    expect(text).toContain('2 orders copied the wrong value into unit price');
+    expect(text).toContain('Your account may only look');
+    expect(await undoButton().count()).toBe(0);
+    expect(await page.getByRole('radio').count()).toBe(0);
+    expect(complaints).toEqual([]);
+  });
+
+  it('signs out when the account is removed', async () => {
+    await wrongPrice();
+    await signIn();
+    await page.getByRole('link', { name: 'Change price of shoes' }).waitFor();
+    await removeAccount(pool, 'Asha');
+    await page.getByRole('link', { name: 'Change price of shoes' }).click();
+    await page.getByRole('alert').getByText('This access token is not right').waitFor();
+  });
+
   it('can be used with the keyboard alone', async () => {
     await act('rahul', 'Rename', "update products set name = 'X' where id = 1");
     await signIn();
@@ -267,21 +307,54 @@ describe('unwind serve', () => {
   };
 
   it('explains what is missing', async () => {
-    const none = await start({});
-    expect(none.code).toBe(2);
-    expect(none.err).toContain('UNWIND_ADMIN_TOKEN');
-    expect(await start({ UNWIND_ADMIN_TOKEN: 'short' })).toMatchObject({ code: 2 });
-    expect(await start({ UNWIND_ADMIN_TOKEN: token }, '--port', 'x')).toMatchObject({ code: 2 });
-    const taken = await start({ UNWIND_ADMIN_TOKEN: token }, '--port', new URL(address).port);
+    await removeAccount(pool, 'Asha');
+    // It starts, because the account can be added while it runs.
+    const none = await start({}, '--port', '0');
+    expect(none.code).toBe(0);
+    expect(none.err).toContain('unwind user add');
+    // Nor does it need the database to start, because that can come back.
+    const url = new URL(shop.url);
+    url.port = '1';
+    const alone = await start({ DATABASE_URL: url.href }, '--port', '0');
+    expect(alone.code).toBe(0);
+    expect(alone.err).toContain('ECONNREFUSED');
+    expect(await start({}, '--port', 'x')).toMatchObject({ code: 2 });
+    for (const proxy of ['somewhere', '10.0.0.1/99', '']) {
+      const wrong = await start({}, '--proxy', proxy);
+      expect(wrong, proxy).toMatchObject({ code: 2 });
+      expect(wrong.err).toContain('is not the address of a proxy');
+    }
+    const taken = await start({}, '--port', new URL(address).port);
     expect(taken.code).toBe(5);
     expect(taken.err).toContain('in use');
   });
 
   it('warns if other computers can reach it', async () => {
-    const local = await start({ UNWIND_ADMIN_TOKEN: token }, '--port', '0');
+    const local = await start({}, '--port', '0');
     expect(local).toEqual({ code: 0, err: '' });
-    const open = await start({ UNWIND_ADMIN_TOKEN: token }, '--port', '0', '--host', '0.0.0.0');
+    const open = await start({}, '--port', '0', '--host', '0.0.0.0');
     expect(open.code).toBe(0);
     expect(open.err).toContain('HTTPS');
+    expect(open.err).toContain('--proxy');
+    const behind = ['--port', '0', '--proxy', '10.0.0.1, 192.168.0.0/16'];
+    expect(await start({}, ...behind)).toEqual({ code: 0, err: '' });
+  });
+
+  it('writes down who tried a wrong token, and when', async () => {
+    let out = '';
+    let err = '';
+    const code = await run(['serve', '--port', '0'], {
+      env: { DATABASE_URL: shop.url },
+      user: 'tester',
+      out: (text) => (out += text),
+      err: (text) => (err += text),
+      untilStopped: async () => {
+        await fetch(`${/http:\S+/.exec(out)?.[0] ?? ''}/api/actions`, {
+          headers: { authorization: 'Bearer almost-right' },
+        });
+      },
+    });
+    expect(code).toBe(0);
+    expect(err).toMatch(/^\d{4}-\d\d-\d\dT\S+Z A wrong access token came from 127\.0\.0\.1\.\n$/);
   });
 });

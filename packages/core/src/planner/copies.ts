@@ -78,6 +78,8 @@ function copiedRow(table: string, pk: JsonText, changeId: number): FoldedRow {
     currentPk: pk,
     before: null,
     after: null,
+    unrecorded: [],
+    unrecordedChanges: [],
     firstChangeId: changeId,
     lastChangeId: changeId,
     schemaVersion: 0,

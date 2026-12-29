@@ -6,7 +6,7 @@ What Unwind cannot see or does not support. This list grows as each part is buil
 
 - Undo several actions at once. Undo them one at a time, the newest first.
 - Reverse anything outside the database, such as an email, a payment or a parcel. An `external` rule makes the preview say so.
-- Work on databases other than PostgreSQL 16 or newer. Only 16 is tested.
+- Work on databases other than PostgreSQL 16 or newer. It is tested on 16, 17 and 18.
 
 ## Tables that can't be tracked
 
@@ -21,7 +21,38 @@ What Unwind cannot see or does not support. This list grows as each part is buil
 - `TRUNCATE`. It is blocked on tracked tables. If you allow it for a table, Unwind records that it happened but not which rows were lost.
 - Changes made while triggers are switched off. A superuser or the table's owner can do this, so the app should connect as neither.
 - Rows that arrive through logical replication, because PostgreSQL doesn't fire ordinary triggers for them.
+- Values in a `json` column that `jsonb` can't hold, such as `"\u0000"`. The app can save them. The log names the column, and an undo can't put the value back.
+- Values that a `redact` rule keeps out. See [below](#keeping-secrets-out-of-the-log).
+- Values of virtual generated columns, which PostgreSQL 18 introduced. PostgreSQL doesn't tell triggers what they are. An undo doesn't need them, because PostgreSQL works them out again, but a `copy` or `counter` rule can't use one. Make the column `STORED` if values are copied from it.
 - Values rewritten by a schema change, such as `ALTER COLUMN ... TYPE ... USING`. Unwind records that the table changed, not the old values.
+
+## Who did it
+
+- The name and the description of an action come from the app, which can write anything there. Only the database user is certain. If the whole app shares one user, or connects through a pooler, that says which app it was and not which person.
+- Actions from before Unwind recorded the database user don't have one.
+
+## Row-level security
+
+- If row-level security can hide rows of a table from the user who undoes, Unwind refuses with an explanation. It accepts `BYPASSRLS`, or a policy with exactly `using (true)` for reading and updating. It can't judge any other policy, even one that would show every row. `unwind doctor` lists the tables.
+
+## Code of the app
+
+- An undo is refused if it would run code of someone with fewer rights that nobody has approved. `unwind doctor` lists such code. It covers triggers, constraints, defaults, indexes, rules, policies, domains, operators and casts.
+- `unwind trust` shows characters that can't be seen, but letters of different alphabets can look the same. Read code from someone you don't trust in an editor that marks them.
+- An approval covers one function, not the others that it calls by name. Whoever approves it has to read those too. They can be replaced later without a new approval.
+- If an approved trigger changes another table, code on that table is only noticed afterwards, and everything is rolled back. That can't reverse what the code did outside the database. The same goes for a function that is replaced at the very moment of the undo. For tables that aren't tracked, it isn't noticed at all.
+- Whoever undoes shouldn't have more rights than needed. Never let Unwind connect as a superuser.
+- If the app defines its own cast to `json` for a type, columns of that type aren't recorded, because the cast would run with the rights of the log's owner. The log names them.
+
+## Keeping secrets out of the log
+
+- An undo can't put back a value that a `redact` rule kept out. The preview names the column. A deleted row can only come back without the value, and not at all if the column is `NOT NULL` without a default.
+- Undoing an insert deletes the row, and with it the only copy of such a value. The preview warns about that.
+- The rule works for new changes. `unwind scrub` takes the values out of older entries. Transactions that were open when the rule was added can still log a value, so run it again once they have ended.
+- Keys, links between tables, counters and copied values can't be redacted, because an undo needs them. If a redacted column becomes part of the primary key later, it is recorded.
+- The rule follows a renamed column or table while the table is tracked. Older entries keep the old name, so `scrub` has to be run for that name too.
+- Without event triggers, a column that is dropped and created again under the same name is recorded until `unwind track` is run again.
+- Until PostgreSQL cleans up, scrubbed values can still be in its files, as [below](#removing-data-from-the-log).
 
 ## Schema changes
 
@@ -38,9 +69,11 @@ What Unwind cannot see or does not support. This list grows as each part is buil
 - Actions that only succeeded because of the mistake, such as a sale from stock that was entered by mistake. They stay, and nothing warns about them.
 - Whether the mistake really caused a refusal. The warning only means that both involve the same row.
 - Refusals that the app doesn't report, or that name another row. An app that looks a customer up by email and finds nobody may not know which row is missing.
+- Refusals beyond 10,000 within an hour. They aren't kept, and the preview says that some may be missing. Labels and reasons are cut off after 500 characters.
 - Whether a later change to a counter added an amount or typed in a new total. Unwind assumes it added or subtracted, and says so.
 - Copies that no rule describes. The preview names the changed columns that no rule mentions.
 - Copies whose own primary key was changed afterwards.
+- Whether a foreign key with a `PERIOD` would be broken. The preview names such keys, and if one is broken, the undo stops without changing anything. A `copy` rule can't use one, and `forget` doesn't name rows that are linked by one.
 - What the right value is when a later change brought the old value back. The preview asks a person to check, but has nothing to suggest.
 - Values worked out by a formula, such as a total, unless a rule covers them.
 - Which columns someone really meant to change, if the app writes every column each time it saves a row. Many ORMs can do that. Unwind then asks more often than it has to.
@@ -50,7 +83,7 @@ What Unwind cannot see or does not support. This list grows as each part is buil
 
 - A suggestion can be wrong or missing. Unwind checks that the tables, columns and types fit, but only a person can tell whether a rule is true.
 - The model sees names, types and keys. If names say little, or code outside the database fills a column in an unusual way, it can only guess.
-- It only looks for copies and counters. `ignore` and `external` rules, and the minimum of a counter, have to be added by hand.
+- It only looks for copies and counters. `ignore`, `external` and `redact` rules, and the minimum of a counter, have to be added by hand.
 - It was tested with schemas of up to seven tables. For a large database, name a few related tables at a time.
 - Names of tables and columns leave your computer. If they are secret, don't use it.
 - An approved or rejected rule isn't suggested again, but one that was approved can be out of date after the app changes. Nothing notices that.
@@ -59,15 +92,38 @@ What Unwind cannot see or does not support. This list grows as each part is buil
 
 - Every change to a tracked table takes longer, and the log grows with it. Statements that change many rows are affected most. [Results](results.md#what-does-it-cost) has measurements. Track the tables that matter, not all of them.
 
+- Very large values work but take time. Undoing a change next to a text of 12 MB took about 8 seconds here.
+
 ## The web page
 
-- There is one access token, and whoever has it can undo anything. The name typed next to it is logged, but not checked.
+- An access token is all that someone needs to sign in. There is no password, no second step, and it doesn't run out. If one gets lost, remove the account.
+- Only the web page and its API know accounts and roles. With the database user of the server, or on the command line, anyone can undo under any name. The log then only shows that database user.
+- The name of a removed account can be given to someone else. The log then doesn't tell the two apart.
+- All accounts see the same data. A `viewer` sees every tracked table, with old and new values, unless a `redact` rule keeps a column out of the log.
+- One person can undo anything alone. Nobody has to confirm it.
 - It has no HTTPS of its own. If other computers should reach it, put a server with HTTPS in front of it.
+- After 10 wrong tokens within a minute, an address has to wait, and so does everyone who shares it, such as the people in one office. Someone there who guesses on purpose can keep the others out. The command line still works.
+- Without `--proxy`, everyone behind a server in front shares one address. Unwind can't notice this by itself.
+- Someone with many addresses can guess from all of them. That doesn't help them against the random tokens that `unwind user add` makes.
+- The counts are kept in memory, so they start again when Unwind does. Two copies of Unwind count separately.
+- It handles two previews or undos at a time, and up to 20 more wait. While it works on a large one, everything else can pause for a second or two.
+- It refuses actions that involve more than 50,000 changed rows, later changes or copies. The command line has no such limit, but needs enough memory: about 300 MB for 50,000 small rows, and more for wide ones.
 - One answer counts for all rows of a question. To answer for single rows, use `unwind plan --save`.
 - It shows at most 200 rows for each line and says how many there are. `unwind plan --expand` shows all.
 - Names of rows are taken from common columns such as `name` or `email`. A row without one is named after the rows it points to, such as an order's customer and product. If they have no name either, it shows its key.
 - Some warnings use the database's own names for tables and columns, and may need a developer to explain them.
 - It can't track tables or manage rules. The command line does both, and the API manages rules.
+
+## Sealing the log
+
+- A seal shows that the log was changed. It can't prevent it or bring back what was there.
+- What isn't sealed yet can be changed without a trace. The same goes for the app's tables, and for changes that were never recorded because someone switched the triggers off.
+- Without the lines that `unwind seal` gave you, someone with full rights can change the log and make all seals again. A file on the database's own server doesn't help against its administrator.
+- Someone who controls the server can answer `unwind verify` with the old data and everyone else with new data.
+- `unwind verify` lists what `prune`, `forget` and `scrub` removed. It can't tell whether they should have been used.
+- Rules, accounts, approved code and reports of refusals aren't sealed. Actions, their changes, undos, schema changes and removals are.
+- A seal says nothing about whether an entry was true when it was written.
+- Sealing takes space, about a third of the log in our test with small rows. `prune` gives it back.
 
 ## Removing data from the log
 
@@ -88,4 +144,6 @@ What Unwind cannot see or does not support. This list grows as each part is buil
 - If three or more transactions wait for each other in a circle, PostgreSQL could still cancel the app's work instead of the undo. We expect this to be very rare.
 - App transactions that run at `repeatable read` or `serializable` can fail with a serialization error if the undo changes their rows. That is normal at those levels, and the app should retry.
 - `json` columns get back the same data, but not the same spacing or key order. `jsonb` columns aren't affected.
+- The database only records an undo that its own log confirms. It can't check the reasons for leaving something alone, because some of them depend on the app's tables, which the owner of the log may not read. Someone who has the operator's connection and doesn't use Unwind's code could put one value back and list the rest as questions that were answered with "leave it". The stored plan and the database user show it, but the action then counts as undone.
+- If an action made two rows exchange their primary keys, Unwind can't exchange them back. It says so and changes nothing.
 - PostgreSQL never lets an update choose the value of a `GENERATED ALWAYS AS IDENTITY` column, so a changed key of that kind can't be restored.

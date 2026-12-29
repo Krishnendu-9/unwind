@@ -22,6 +22,7 @@ export default defineConfig({
           include: [
             'packages/*/src/**/*.test.ts',
             'test/bench/**/*.test.ts',
+            'test/docs/**/*.test.ts',
             'test/links/**/*.test.ts',
           ],
         },

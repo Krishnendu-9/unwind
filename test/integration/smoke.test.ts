@@ -1,6 +1,7 @@
 import { readServerVersion } from '@unwind/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDatabase, type TestDatabase } from '../support/database.js';
+import { POSTGRES_VERSION } from '../support/postgres.js';
 
 describe('real PostgreSQL smoke test', () => {
   let db: TestDatabase;
@@ -13,9 +14,9 @@ describe('real PostgreSQL smoke test', () => {
     await db.drop();
   });
 
-  it('runs against a supported PostgreSQL 16 server', async () => {
+  it('runs against the PostgreSQL version that was asked for', async () => {
     const versionNum = await readServerVersion(db.pool);
-    expect(Math.floor(versionNum / 10000)).toBe(16);
+    expect(String(Math.floor(versionNum / 10000))).toBe(POSTGRES_VERSION);
   });
 
   it('commits and rolls back for real', async () => {

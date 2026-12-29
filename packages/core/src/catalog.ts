@@ -24,11 +24,19 @@ export async function loadTableFacts(
        'name', unwind.qualified_name(w.oid),
        'schemaVersion', t.schema_version,
        'drift', d.problem,
+       'hidesRows', not unwind.sees_all_rows(w.oid),
+       'foreignCode', (
+         select coalesce(jsonb_agg(jsonb_build_object(
+           'name', f.name, 'owner', f.owner, 'onRead', f.on_read) order by f.name), '[]')
+         from unwind.foreign_code(array[unwind.qualified_name(w.oid)]) f where not f.trusted
+       ),
        'pk', coalesce(to_jsonb(unwind.primary_key(w.oid)), '[]'),
        'columns', (
          select coalesce(jsonb_agg(jsonb_build_object(
            'name', a.attname, 'generated', a.attgenerated <> '',
-           'fixed', a.attidentity = 'a') order by a.attnum), '[]')
+           'fixed', a.attidentity = 'a',
+           'required', a.attnotnull and not a.atthasdef and a.attidentity = '',
+           'redacted', a.attnum = any (coalesce(t.redacted, '{}'))) order by a.attnum), '[]')
          from pg_attribute a
          where a.attrelid = w.oid and a.attnum > 0 and not a.attisdropped
        ),
@@ -50,6 +58,12 @@ export async function loadTableFacts(
          where i.indrelid = w.oid
            and (i.indisexclusion or (i.indisunique and (i.indexprs is not null or i.indpred is not null)))
        ),
+       'uncheckedKeys', (
+         select coalesce(jsonb_agg(c.conname order by c.conname), '[]')
+         from pg_constraint c
+         where c.contype = 'f' and w.oid in (c.conrelid, c.confrelid)
+           and (to_jsonb(c) ->> 'conperiod')::boolean
+       ),
        'foreignKeys', (
          select coalesce(jsonb_agg(jsonb_build_object(
            'parent', unwind.qualified_name(c.confrelid),
@@ -66,6 +80,9 @@ export async function loadTableFacts(
            'onDelete', case c.confdeltype
              when 'c' then 'delete' when 'n' then 'overwrite' when 'd' then 'overwrite'
              else 'nothing' end,
+           -- Neither of these columns exists before PostgreSQL 18.
+           'exact', coalesce((to_jsonb(c) ->> 'conenforced')::boolean, true)
+             and not coalesce((to_jsonb(c) ->> 'conperiod')::boolean, false),
            'deferrable', c.condeferrable) order by c.oid), '[]')
          from pg_constraint c
          where c.conrelid = w.oid and c.contype = 'f'

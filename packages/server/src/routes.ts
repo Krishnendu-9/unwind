@@ -14,14 +14,24 @@ import {
   type NewRule,
   type Plan,
   type PreviewView,
+  type ReadLimits,
 } from '@unwind/core';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
-import type { ActionLine, ActionList, ApplyRequest, ApplyResponse, RuleList } from './api.js';
+import type { ActionLine, ActionList, ApplyRequest, ApplyResponse, Me, RuleList } from './api.js';
+import { accountOf, needs } from './guard.js';
+import { Queue } from './queue.js';
 
 /** Rows listed under one line of a preview. The line says how many there are. */
 const MAX_ROWS = 200;
 const PAGE = 50;
+
+/** An approval names every row that was asked about, so it can be large. */
+const MAX_APPROVAL = 32 * 1024 * 1024;
+
+/** Previews and undos at the same time. More wouldn't be faster, but would need more memory. */
+const AT_ONCE = 2;
+const MAX_WAITING = 20;
 
 // Numbers in an address arrive as text.
 const id = { type: 'string', pattern: '^[1-9]\\d{0,8}$' };
@@ -44,12 +54,11 @@ const applyBody = object(
     fingerprint: { type: 'string', pattern: '^[0-9a-f]{64}$' },
     items: { type: 'array', items: { type: 'string' } },
     answers: { type: 'object', additionalProperties: { enum: ['keep', 'restore'] } },
-    actor: name,
   },
-  ['fingerprint', 'items', 'actor'],
+  ['fingerprint', 'items'],
 );
 
-const column = { table: name, column: name, createdBy: name };
+const column = { table: name, column: name };
 const newRule = {
   // Fastify only accepts a body that fits one of these.
   oneOf: [
@@ -78,8 +87,28 @@ const newRule = {
   ],
 };
 
-/** Every address of the API. Whoever gets here has shown the token. */
-export function addRoutes(api: FastifyInstance, pool: Pool): void {
+const mayUndo = needs('operator', 'Undoing');
+const mayManageRules = needs('admin', 'Managing rules');
+
+/** Every address of the API. The guard has already found out who is asking. */
+export function addRoutes(api: FastifyInstance, pool: Pool, limits: ReadLimits): void {
+  const queue = new Queue(AT_ONCE, MAX_WAITING);
+  /** For everything that reads all rows of an action. The rest never waits for it. */
+  const inTurn = <T>(
+    request: FastifyRequest,
+    reply: FastifyReply,
+    work: () => Promise<T>,
+  ): Promise<T> => {
+    const left = new AbortController();
+    // Also comes after the answer was sent, when it makes no difference any more.
+    reply.raw.once('close', () => {
+      left.abort();
+    });
+    return queue.run(accountOf(request).name, left.signal, work);
+  };
+
+  api.get('/me', async (request): Promise<Me> => Promise.resolve(accountOf(request)));
+
   api.get<{ Querystring: { before?: string; limit?: string; actor?: string } }>(
     '/actions',
     { schema: { querystring: listQuery } },
@@ -98,56 +127,68 @@ export function addRoutes(api: FastifyInstance, pool: Pool): void {
   api.get<{ Params: { id: string } }>(
     '/actions/:id',
     { schema: { params: oneId } },
-    async ({ params }) => getAction(pool, Number(params.id)),
+    async (request, reply) =>
+      inTurn(request, reply, () => getAction(pool, Number(request.params.id), limits)),
   );
 
   api.post<{ Params: { id: string } }>(
     '/actions/:id/plan',
     { schema: { params: oneId } },
-    async ({ params }) => describe(pool, await plan(pool, Number(params.id))),
+    async (request, reply) =>
+      inTurn(request, reply, async () =>
+        describe(pool, await plan(pool, Number(request.params.id), limits)),
+      ),
   );
 
   api.post<{ Params: { id: string }; Body: ApplyRequest }>(
     '/actions/:id/apply',
-    { schema: { params: oneId, body: applyBody } },
-    async ({ params, body }, reply): Promise<ApplyResponse> => {
-      const { fingerprint, items, answers = {}, actor } = body;
-      const result = await apply(
-        pool,
-        Number(params.id),
-        { fingerprint, items: items.map((item) => ({ id: item })) },
-        { answers, actor },
-      );
-      if (result.status !== 'applied' && result.status !== 'unchanged') {
-        void reply.code(409);
-      }
-      return {
-        result: describeResult(result),
-        ...(result.status === 'stale' ? { preview: await describe(pool, result.plan) } : {}),
-      };
-    },
+    { onRequest: mayUndo, bodyLimit: MAX_APPROVAL, schema: { params: oneId, body: applyBody } },
+    async (request, reply): Promise<ApplyResponse> =>
+      inTurn(request, reply, async () => {
+        const { fingerprint, items, answers = {} } = request.body;
+        const result = await apply(
+          pool,
+          Number(request.params.id),
+          { fingerprint, items: items.map((item) => ({ id: item })) },
+          { answers, actor: accountOf(request).name, ...limits },
+        );
+        if (result.status !== 'applied' && result.status !== 'unchanged') {
+          void reply.code(409);
+        }
+        return {
+          result: describeResult(result),
+          ...(result.status === 'stale' ? { preview: await describe(pool, result.plan) } : {}),
+        };
+      }),
   );
 
   api.get('/rules', async (): Promise<RuleList> => ({ rules: await listRules(pool) }));
 
-  api.post<{ Body: NewRule }>('/rules', { schema: { body: newRule } }, async ({ body }, reply) => {
-    void reply.code(201);
-    return { id: await addRule(pool, body) };
-  });
+  api.post<{ Body: NewRule }>(
+    '/rules',
+    { onRequest: mayManageRules, schema: { body: newRule } },
+    async (request, reply) => {
+      const id = await addRule(pool, { ...request.body, createdBy: accountOf(request).name });
+      void reply.code(201);
+      return { id };
+    },
+  );
 
-  const byBody = object({ by: name });
-  api.post<{ Params: { id: string }; Body: { by?: string } }>(
+  // Nothing has to be sent. If something is, it must not look as if it had an effect.
+  const nothing = { ...object({}), type: ['object', 'null'] };
+  api.post<{ Params: { id: string } }>(
     '/rules/:id/approve',
-    { schema: { params: oneId, body: byBody } },
-    async ({ params, body }) => {
-      await approveRule(pool, Number(params.id), body);
-      return { id: Number(params.id), status: 'approved' };
+    { onRequest: mayManageRules, schema: { params: oneId, body: nothing } },
+    async (request) => {
+      const ruleId = Number(request.params.id);
+      await approveRule(pool, ruleId, { by: accountOf(request).name });
+      return { id: ruleId, status: 'approved' };
     },
   );
 
   api.post<{ Params: { id: string } }>(
     '/rules/:id/reject',
-    { schema: { params: oneId } },
+    { onRequest: mayManageRules, schema: { params: oneId, body: nothing } },
     async ({ params }) => {
       await rejectRule(pool, Number(params.id));
       return { id: Number(params.id), status: 'rejected' };
@@ -156,8 +197,8 @@ export function addRoutes(api: FastifyInstance, pool: Pool): void {
 }
 
 function toLine(action: ActionSummary): ActionLine {
-  const { id: actionId, label, actor, at, source } = action;
-  return { id: actionId, label, actor, at, source, ...describeAction(action) };
+  const { id: actionId, label, actor, dbUser, at, source } = action;
+  return { id: actionId, label, actor, dbUser, at, source, ...describeAction(action) };
 }
 
 function describe(pool: Pool, undo: Plan): Promise<PreviewView> {

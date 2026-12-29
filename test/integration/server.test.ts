@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { track, type PreviewView, type ResultView } from '@unwind/core';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { addAccount, addRule, track, type PreviewView, type ResultView } from '@unwind/core';
 import { createServer, type ActionList } from '@unwind/server';
 import type pg from 'pg';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -18,7 +19,8 @@ let server: Server;
 beforeEach(async () => {
   shop = await createDemoShop();
   pool = shop.pool;
-  server = await createServer(pool, { token, webRoot: 'packages/web' });
+  await addAccount(pool, { name: 'asha', role: 'admin', token });
+  server = await createServer(pool, { webRoot: 'packages/web' });
   await pool.query(`
     insert into products (name, category, price, stock) values
       ('Red shoe', 'shoes', 10, 100), ('Blue shoe', 'shoes', 20, 100);
@@ -65,7 +67,6 @@ function approval(view: PreviewView, answers: object = {}): object {
     fingerprint: view.fingerprint,
     items: view.questions.flatMap(({ itemIds }) => itemIds),
     answers,
-    actor: 'asha',
   };
 }
 
@@ -112,10 +113,11 @@ describe('who gets in', () => {
     }
   });
 
-  it('will not start with a token that is easy to guess', async () => {
-    await expect(createServer(pool, { token: 'secret', webRoot: 'packages/web' })).rejects.toThrow(
-      'at least 16 characters',
-    );
+  it('will not let anyone have a token that is easy to guess', async () => {
+    const add = (weak: string): Promise<string> =>
+      addAccount(pool, { name: 'ben', role: 'viewer', token: weak });
+    await expect(add('secret')).rejects.toThrow('at least 16 characters');
+    await expect(add('a'.repeat(40))).rejects.toThrow('easy to guess');
   });
 
   it('serves the page to anyone, and does not let other sites use it', async () => {
@@ -135,6 +137,247 @@ describe('who gets in', () => {
     for (const url of ['/../../tsconfig.base.json', '/..%2f..%2ftsconfig.base.json']) {
       expect((await server.inject({ url })).statusCode).toBeGreaterThanOrEqual(400);
     }
+  });
+});
+
+describe('too many requests', () => {
+  /** A server that remembers what it reported. */
+  async function listen(
+    options: object,
+    use: (
+      ask: (address: string, authorization: string, headers?: object) => Promise<LightReply>,
+      reports: string[],
+    ) => Promise<void>,
+  ): Promise<void> {
+    const reports: string[] = [];
+    const other = await createServer(pool, {
+      webRoot: 'packages/web',
+      onWarning: (text) => reports.push(text),
+      ...options,
+    });
+    try {
+      await use(
+        (remoteAddress, authorization, headers = {}) =>
+          other.inject({
+            url: '/api/rules',
+            remoteAddress,
+            headers: { authorization, ...headers },
+          }),
+        reports,
+      );
+    } finally {
+      await other.close();
+    }
+  }
+  type LightReply = Awaited<ReturnType<Server['inject']>>;
+  const right = `Bearer ${token}`;
+
+  it('stops an address that guesses the token, and says so once', async () => {
+    await listen({}, async (ask, reports) => {
+      for (let n = 0; n < 10; n++) {
+        expect((await ask('192.0.2.1', `Bearer guess ${n}`)).statusCode).toBe(401);
+      }
+      // Even the right token, because otherwise a guesser would find out that it is right.
+      for (const authorization of ['Bearer another guess', right, '']) {
+        const reply = await ask('192.0.2.1', authorization);
+        expect(reply.statusCode).toBe(429);
+        expect(reply.json<{ error: string }>().error).toContain('Too many wrong access tokens');
+        const seconds = Number(reply.headers['retry-after']);
+        expect(seconds).toBeGreaterThan(0);
+        expect(seconds).toBeLessThanOrEqual(60);
+      }
+      expect((await ask('192.0.2.2', right)).statusCode).toBe(200);
+
+      expect(reports).toEqual([
+        'A wrong access token came from 192.0.2.1.',
+        '10 wrong access tokens came from 192.0.2.1 within a minute. Its requests are refused for now.',
+      ]);
+    });
+  });
+
+  it('does not count requests without a token, which any web site can make a browser send', async () => {
+    await listen({}, async (ask, reports) => {
+      for (let n = 0; n < 50; n++) {
+        const authorization = ['', 'Bearer ', 'Basic YTpi'][n % 3] ?? '';
+        expect((await ask('127.0.0.1', authorization)).statusCode).toBe(401);
+      }
+      expect((await ask('127.0.0.1', right)).statusCode).toBe(200);
+      expect(reports).toEqual([]);
+    });
+  });
+
+  it('counts a whole IPv6 network as one', async () => {
+    await listen({}, async (ask) => {
+      for (let n = 1; n <= 10; n++) {
+        await ask(`2001:db8:1:2::${n}`, 'Bearer guess');
+      }
+      expect((await ask('2001:db8:1:2::99', right)).statusCode).toBe(429);
+      expect((await ask('2001:db8:1:3::99', right)).statusCode).toBe(200);
+    });
+  });
+
+  it('believes only a proxy that it was told about who is asking', async () => {
+    const proxy = '198.51.100.9';
+    const from = (address: string): object => ({ 'x-forwarded-for': address });
+    await listen({ proxy }, async (ask, reports) => {
+      for (let n = 0; n < 10; n++) {
+        // The caller can write anything in front. The proxy adds the real address at the end.
+        await ask(proxy, 'Bearer guess', from(`203.0.113.${n}, 192.0.2.1`));
+      }
+      expect((await ask(proxy, right, from('192.0.2.1'))).statusCode).toBe(429);
+      expect((await ask(proxy, right, from('192.0.2.2'))).statusCode).toBe(200);
+      expect(reports[0]).toContain('192.0.2.1');
+
+      for (let n = 0; n < 10; n++) {
+        await ask('192.0.2.50', 'Bearer guess', from(`203.0.113.${n}`));
+      }
+      expect((await ask('192.0.2.50', right, from('203.0.113.77'))).statusCode).toBe(429);
+    });
+  });
+
+  it('never reports a token, and stops reporting if there is too much', async () => {
+    await listen({}, async (ask, reports) => {
+      for (let n = 0; n < 250; n++) {
+        await ask(`10.0.${n}.1`, 'Bearer almost-right');
+      }
+      expect(reports.join()).not.toContain('almost-right');
+      expect(reports).toHaveLength(100);
+      expect(reports.at(-1)).toContain('No more of these are listed for a minute');
+    });
+  });
+
+  it('slows down whoever has the token too', async () => {
+    await listen({}, async (ask, reports) => {
+      const replies = [];
+      for (let n = 0; n < 301; n++) {
+        replies.push((await ask('192.0.2.1', right)).statusCode);
+      }
+      expect(replies.slice(0, 300).every((status) => status === 200)).toBe(true);
+      expect(replies[300]).toBe(429);
+      expect((await ask('192.0.2.1', right)).json<{ error: string }>().error).toContain(
+        'Too many requests',
+      );
+      expect((await ask('192.0.2.2', right)).statusCode).toBe(200);
+      expect(reports).toEqual([]);
+    });
+  });
+
+  it('does not wait forever for a request that arrives slowly', () => {
+    expect(server.server.requestTimeout).toBeGreaterThan(0);
+  });
+});
+
+describe('large previews', () => {
+  // The request is only sent once something waits for the answer, which `await` does here.
+  const previewOf = async (id: number, remoteAddress = '192.0.2.1'): Promise<LightReply> =>
+    await server.inject({
+      method: 'POST',
+      url: `/api/actions/${id}/plan`,
+      remoteAddress,
+      headers: { authorization: `Bearer ${token}` },
+    });
+  type LightReply = Awaited<ReturnType<Server['inject']>>;
+
+  /** Keeps every preview waiting for as long as `during` runs. */
+  async function whileLocked(during: () => Promise<void>): Promise<void> {
+    const other = await pool.connect();
+    try {
+      await other.query('begin; lock table products in access exclusive mode');
+      await during();
+    } finally {
+      await other.query('rollback');
+      other.release();
+    }
+  }
+
+  it('wait for each other, and nobody else has to wait for them', async () => {
+    const id = await wrongPrice();
+    let waiting: Promise<LightReply>[] = [];
+    await whileLocked(async () => {
+      waiting = Array.from({ length: 22 }, () => previewOf(id));
+      const extra = await previewOf(id);
+      expect(extra.statusCode).toBe(429);
+      expect(extra.json<{ error: string }>().error).toContain('Try again in a few seconds');
+      expect(Number(extra.headers['retry-after'])).toBeGreaterThan(0);
+      // An undo is as much work as a preview, and one that was turned away changed nothing.
+      const undo = await applyIt(id, { fingerprint: 'a'.repeat(64), items: [] });
+      expect(undo.status).toBe(429);
+      expect((await call('GET', `/api/actions/${id}`)).status).toBe(429);
+
+      expect((await call('GET', '/api/actions')).status).toBe(200);
+      expect((await call('GET', '/api/rules')).status).toBe(200);
+      const { rows } = await pool.query(
+        "select from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'",
+      );
+      expect(rows.length).toBeLessThanOrEqual(2);
+    });
+    for (const reply of await Promise.all(waiting)) {
+      expect(reply.statusCode).toBe(200);
+    }
+    expect((await previewOf(id)).statusCode).toBe(200);
+  });
+
+  it('are dropped if the caller leaves before it is their turn', async () => {
+    const id = await wrongPrice();
+    const address = await server.listen({ port: 0, host: '127.0.0.1' });
+    const visitor = new AbortController();
+    let waiting: Promise<LightReply>[] = [];
+    await whileLocked(async () => {
+      // Two that are being worked on, the visitor in the queue, and 19 others behind them.
+      waiting = [previewOf(id), previewOf(id)];
+      await sleep(200);
+      const left = fetch(`${address}/api/actions/${id}/plan`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}` },
+        signal: visitor.signal,
+      });
+      await sleep(200);
+      waiting.push(...Array.from({ length: 19 }, () => previewOf(id)));
+      expect((await previewOf(id)).statusCode).toBe(429);
+      visitor.abort();
+      await expect(left).rejects.toThrow('aborted');
+      // Now there is one place again, and only one.
+      await sleep(200);
+      waiting.push(previewOf(id));
+      expect((await previewOf(id)).statusCode).toBe(429);
+    });
+    const replies = await Promise.all(waiting);
+    expect(replies.map(({ statusCode }) => statusCode)).toEqual(replies.map(() => 200));
+  });
+
+  it('give up if a table stays locked, so that they cannot block the others forever', async () => {
+    const id = await wrongPrice();
+    await whileLocked(async () => {
+      const reply = await previewOf(id);
+      expect(reply.statusCode).toBe(503);
+      expect(reply.json<{ error: string }>().error).toContain('is locked by something else');
+    });
+    expect((await previewOf(id)).statusCode).toBe(200);
+  });
+
+  it('are left to the command line if there are too many rows', async () => {
+    const id = await wrongPrice();
+    const view = await preview(id);
+    const small = await createServer(pool, { webRoot: 'packages/web', maxRows: 1 });
+    try {
+      for (const [method, path, payload] of [
+        ['GET', '', undefined],
+        ['POST', '/plan', undefined],
+        ['POST', '/apply', approval(view)],
+      ] as const) {
+        const reply = await small.inject({
+          method,
+          url: `/api/actions/${id}${path}`,
+          headers: { authorization: `Bearer ${token}` },
+          ...(payload && { payload }),
+        });
+        expect(reply.statusCode, path).toBe(422);
+        expect(reply.json<{ error: string }>().error).toContain(`unwind plan ${id}`);
+      }
+    } finally {
+      await small.close();
+    }
+    expect(await prices()).toEqual([99, 99]);
   });
 });
 
@@ -170,6 +413,16 @@ describe('actions', () => {
       status: 404,
       body: { error: 'There is no action 999' },
     });
+  });
+
+  it('shows neither redacted values nor a name without the database user behind it', async () => {
+    await addRule(pool, { kind: 'redact', table: 'customers', column: 'email' });
+    const id = await act('rahul', 'Typo', "update customers set email = 'x@y.test' where id = 1");
+    const { body } = await call<object>('GET', `/api/actions/${id}`);
+    expect(JSON.stringify(body)).not.toContain('x@y.test');
+    expect(body).toMatchObject({ dbUser: 'test', rows: [{ unrecorded: ['email'] }] });
+    const list = await call<ActionList>('GET', '/api/actions?limit=1');
+    expect(list.body.actions[0]).toMatchObject({ actor: 'rahul', dbUser: 'test' });
   });
 
   it('refuses requests that make no sense', async () => {
@@ -248,7 +501,7 @@ describe('undo', () => {
     await track(pool, 'orders');
     const id = await wrongPrice();
     const limited = connectAs(shop, 'unwind_web');
-    const other = await createServer(limited, { token, webRoot: 'packages/web' });
+    const other = await createServer(limited, { webRoot: 'packages/web' });
     try {
       const reply = await other.inject({
         method: 'POST',
@@ -299,7 +552,7 @@ describe('undo', () => {
       approval(view, { q1: 'maybe' }),
       {},
       { ...approval(view), fingerprint: 7 },
-      { ...approval(view), actor: '' },
+      { ...approval(view), actor: 'ben' },
       { ...approval(view), sql: 'drop table products' },
     ]) {
       expect((await applyIt(id, body)).status).toBe(400);
@@ -324,6 +577,46 @@ describe('undo', () => {
   });
 });
 
+it('explains that hidden rows are in the way of a preview', async () => {
+  const id = await wrongPrice();
+  await pool.query(await readFile('demo/roles.sql', 'utf8'));
+  await pool.query('alter table products enable row level security');
+  const limited = connectAs(shop, 'unwind_web');
+  const other = await createServer(limited, { webRoot: 'packages/web' });
+  try {
+    const reply = await other.inject({
+      method: 'POST',
+      url: `/api/actions/${id}/plan`,
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(reply.statusCode).toBe(403);
+    expect(reply.json<{ error: string }>().error).toContain(
+      'Row-level security on public.products',
+    );
+  } finally {
+    await other.close();
+    await limited.end();
+  }
+});
+
+it('refuses to run code of someone with fewer rights', async () => {
+  await pool.query(await readFile('demo/roles.sql', 'utf8'));
+  await pool.query(`
+    do $$ begin create role mallory; exception when duplicate_object or unique_violation then null; end $$;
+    create function touch() returns trigger language plpgsql as 'begin return new; end';
+    alter function touch() owner to mallory`);
+  const id = await wrongPrice();
+  await pool.query(
+    'create trigger touch before update on products for each row execute function touch()',
+  );
+  const view = await preview(id);
+  expect(JSON.stringify(view)).toContain('function public.touch()');
+  const { status, body } = await applyIt(id, approval(view));
+  expect(status).toBe(403);
+  expect(JSON.stringify(body)).toContain('nobody has approved');
+  expect(await prices()).toEqual([99, 99]);
+});
+
 describe('rules', () => {
   interface Rule {
     id: number;
@@ -340,7 +633,6 @@ describe('rules', () => {
       kind: 'ignore',
       table: 'products',
       column: 'description',
-      createdBy: 'asha',
     });
     expect(added.status).toBe(201);
     const { id } = added.body;
@@ -350,8 +642,8 @@ describe('rules', () => {
 
     expect((await call('POST', `/api/rules/${id}/reject`, {})).status).toBe(200);
     expect(await find()).toMatchObject({ status: 'rejected' });
-    expect((await call('POST', `/api/rules/${id}/approve`, { by: 'ben' })).status).toBe(200);
-    expect(await find()).toMatchObject({ status: 'approved', approvedBy: 'ben' });
+    expect((await call('POST', `/api/rules/${id}/approve`, {})).status).toBe(200);
+    expect(await find()).toMatchObject({ status: 'approved', approvedBy: 'asha' });
   });
 
   it('explains what is wrong with a rule', async () => {
@@ -384,7 +676,7 @@ describe('rules', () => {
 describe('a database that is not ready', () => {
   it('says what to do', async () => {
     const empty = await createTestDatabase();
-    const other = await createServer(empty.pool, { token, webRoot: 'packages/web' });
+    const other = await createServer(empty.pool, { webRoot: 'packages/web' });
     try {
       const reply = await other.inject({
         url: '/api/actions',

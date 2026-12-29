@@ -1,12 +1,45 @@
 import type { ActorRef, Answer, AskReason, NoteReason } from './plan-types.js';
+import type { ForeignCode } from './snapshot.js';
 import type { JsonText } from './values.js';
 
+export const REFUSALS_MISSING =
+  'Some reports were not kept, because the app reported too many refusals at that time. More attempts may have been refused because of this action.';
+
 /**
- * Replaces characters that could start a new line, move the cursor or change the reading direction.
- * Labels and values come from the app's users, and must not be able to fake other output.
+ * Replaces characters that could start a new line, move the cursor or change the reading direction,
+ * and those that can't be seen. Labels and values come from the app's users, and must not be able to
+ * fake other output.
  */
 export function printable(text: string): string {
-  return text.replace(/[\p{Cc}\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]+/gu, ' ');
+  return text.replace(
+    /[\p{Cc}\u00ad\u061c\u180e\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\ufeff\u{e0000}-\u{e007f}]+/gu,
+    ' ',
+  );
+}
+
+/**
+ * Prepares code for a person who has to approve it. Nothing is left out: what can't be seen is written
+ * as a number. Lines end where they end for PostgreSQL, where a carriage return alone is enough to
+ * end a comment.
+ */
+export function visibleCode(code: string): { lines: string[]; hidden: boolean } {
+  let hidden = false;
+  const lines = code.split(/\r\n|\r|\n/).map((line) =>
+    line
+      .replaceAll('\t', '    ')
+      .replace(/(?! )[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}]/gu, (letter) => {
+        hidden = true;
+        return `\\u{${(letter.codePointAt(0) ?? 0).toString(16)}}`;
+      }),
+  );
+  return { lines, hidden };
+}
+
+/** Says whose code is in the way, and what to do about it. */
+export function describeForeignCode(code: readonly ForeignCode[]): string {
+  const owners = [...new Set(code.map(({ owner }) => owner))].sort().join(', ');
+  const names = [...new Set(code.map(({ name }) => name))].sort().join(', ');
+  return `This would run code of ${owners} with the rights of whoever undoes, and nobody has approved it: ${names}. A member of unwind_owner can look at it with: unwind trust`;
 }
 
 /** Turns a table or column name into words: `public.order_items` becomes "order items". */
@@ -167,6 +200,16 @@ export const QUESTIONS: Record<AskReason, QuestionWords> = {
     explanation: 'Choose to restore both, or neither.',
     keep: 'Leave it as it is',
     restore: 'Put it back',
+  },
+  not_recorded: {
+    title: (rows, column) =>
+      column
+        ? `${rows}: ${column} was changed, but its old value is not in the log`
+        : `${rows}: some of the values are not in the log`,
+    explanation:
+      'A rule keeps such values out of the log, or they could not be stored there. If it matters, correct it by hand.',
+    keep: 'Leave it as it is',
+    restore: 'Put the row back without them',
   },
   schema_changed: {
     title: (rows, column) =>

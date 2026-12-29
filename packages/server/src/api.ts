@@ -1,11 +1,16 @@
-import type { Answer, PreviewView, ResultView, StoredRule } from '@unwind/core';
+import type { Account, Answer, PreviewView, ResultView, StoredRule } from '@unwind/core';
 
 // What goes over the wire. The page uses these types too, so this file has no code.
+
+/** Who the access token belongs to. */
+export type Me = Account;
 
 export interface ActionLine {
   id: number;
   label: string | null;
   actor: string | null;
+  /** The database user that was connected. Null for actions from before this was recorded. */
+  dbUser: string | null;
   at: string;
   /** Where it came from. `unwind` for an undo, `unknown` for a change without a description. */
   source: string;
@@ -28,8 +33,6 @@ export interface ApplyRequest {
   items: string[];
   /** By question or by item. Whatever has no answer is kept as it is. */
   answers?: Record<string, Answer>;
-  /** Who is undoing it. */
-  actor: string;
 }
 
 export interface ApplyResponse {

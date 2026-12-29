@@ -3,6 +3,7 @@ import { detectionMethod, findPendingMigrations } from './install.js';
 import { formatTime, toText, type RenderOptions } from './planner/render.js';
 import { findSchemaDrift } from './tracking.js';
 import { inTransaction } from './transaction.js';
+import { listAppCode } from './trust.js';
 
 export interface Finding {
   /** `problem` means that Unwind misses changes or can't work. The others are for a person to judge. */
@@ -40,6 +41,8 @@ export async function doctor(pool: Pool): Promise<DoctorReport> {
       const log = await measureLog(tx);
       const findings = [
         ...(await checkTracked(tx)),
+        ...(await checkRowSecurity(tx)),
+        ...(await checkCode(tx)),
         ...(await checkUntracked(tx)),
         ...(await checkRules(tx)),
         ...(await checkEvents(tx)),
@@ -85,6 +88,29 @@ async function checkTracked(tx: PoolClient): Promise<Finding[]> {
     advice: `Run: unwind track ${table}`,
   }));
   return [...drift, ...triggers];
+}
+
+async function checkRowSecurity(tx: PoolClient): Promise<Finding[]> {
+  const { rows } = await tx.query<{ table: string; user: string }>(
+    `select t.table_name as "table", quote_ident(current_user) as "user"
+     from unwind.tracked_table t join pg_class c on c.oid = t.table_oid
+     where not unwind.sees_all_rows(c.oid) order by 1`,
+  );
+  return rows.map(({ table, user }) => ({
+    level: 'problem',
+    message: `${table}: row-level security can hide rows from ${user}, so this user can't undo anything there.`,
+    advice: `Run this SQL: create policy unwind_sees_all on ${table} to ${user} using (true). Or give the user BYPASSRLS`,
+  }));
+}
+
+async function checkCode(tx: PoolClient): Promise<Finding[]> {
+  return (await listAppCode(tx))
+    .filter(({ trusted }) => !trusted)
+    .map(({ name, owner }) => ({
+      level: 'problem',
+      message: `${name} belongs to ${owner} and would run with the rights of whoever undoes. Nobody has approved it, so undos that need it are refused.`,
+      advice: 'Look at it with: unwind trust',
+    }));
 }
 
 async function checkUntracked(tx: PoolClient): Promise<Finding[]> {
