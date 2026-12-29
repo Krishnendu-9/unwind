@@ -1,4 +1,6 @@
 import type { Pool } from 'pg';
+import { UntrustedCodeError } from './loader.js';
+import type { ForeignCode } from './planner/snapshot.js';
 import { inTransaction } from './transaction.js';
 
 export interface PruneResult {
@@ -49,6 +51,16 @@ export async function forget(
   { by, dryRun = false }: { by?: string; dryRun?: boolean } = {},
 ): Promise<ForgetResult> {
   return tryOut(pool, dryRun, async (query) => {
+    // Looking for the row runs the code of its types, and whoever may use this has many rights.
+    const code = await query<ForeignCode>(
+      `select name, owner, on_read as "onRead"
+       from unwind.foreign_code(array[unwind.qualified_name(to_regclass($1))])
+       where on_read and not trusted`,
+      [table],
+    );
+    if (code.length > 0) {
+      throw new UntrustedCodeError(code);
+    }
     const [found] = await query<{ columns: string[] | null }>(
       'select unwind.primary_key(to_regclass($1)) as columns',
       [table],
@@ -87,6 +99,32 @@ export async function forget(
 interface ForgetRow {
   still_exists: boolean;
   related: Record<string, number>;
+}
+
+export interface ScrubResult {
+  /** Log entries that held a value of the column. */
+  changes: number;
+  /** Stored undo plans that did. */
+  undoPlans: number;
+}
+
+/**
+ * Takes a column's values out of what was logged before a redact rule kept them out. With `dryRun`,
+ * it only counts.
+ */
+export async function scrub(
+  pool: Pool,
+  table: string,
+  column: string,
+  { dryRun = false }: { dryRun?: boolean } = {},
+): Promise<ScrubResult> {
+  return tryOut(pool, dryRun, async (query) => {
+    const [row] = await query<{ changes: string; undo_plans: string }>(
+      'select * from unwind.scrub(coalesce(unwind.qualified_name(to_regclass($1)), $1), $2)',
+      [table, column],
+    );
+    return { changes: Number(row?.changes), undoPlans: Number(row?.undo_plans) };
+  });
 }
 
 type Query = <T extends object>(sql: string, values: unknown[]) => Promise<T[]>;

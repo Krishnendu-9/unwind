@@ -25,7 +25,9 @@ export type NewRule =
   /** The column changes by itself, like `updated_at`. It never causes a question. */
   | (RuleBase & { kind: 'ignore' })
   /** The column stands for something outside the database, like an email that was sent. */
-  | (RuleBase & { kind: 'external' });
+  | (RuleBase & { kind: 'external' })
+  /** The column's values are kept out of the log, like a password's. An undo can't restore them. */
+  | (RuleBase & { kind: 'redact' });
 
 /** Adds a rule that applies straight away. Returns its id. */
 export async function addRule(db: Pool | PoolClient, rule: NewRule): Promise<number> {

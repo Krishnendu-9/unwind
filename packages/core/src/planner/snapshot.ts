@@ -24,6 +24,8 @@ export interface History {
   erasures: readonly Erasure[];
   /** Refusals after the action that involve its rows. */
   refusals: readonly Refusal[];
+  /** Whether so many were reported after the action that some weren't kept. */
+  refusalsMissing: boolean;
   undone: UndoHistory;
 }
 
@@ -53,6 +55,10 @@ export interface LoggedChange {
   newPk: JsonText | null;
   before: Cells | null;
   after: Cells | null;
+  /** Columns whose value the log doesn't have. They are missing from `before` and `after`. */
+  unrecorded: readonly string[];
+  /** Those of them that the change gave another value. */
+  unrecordedChanges: readonly string[];
   schemaVersion: number;
 }
 
@@ -83,14 +89,28 @@ export interface TableFacts {
   schemaVersion: number | null;
   /** Set if the table no longer matches what was stored when it was last tracked. */
   drift: string | null;
+  /** Whether row-level security can keep rows from the current database user. */
+  hidesRows: boolean;
+  /** Code that would run with our rights and that nobody has approved. */
+  foreignCode: readonly ForeignCode[];
   pk: readonly string[];
   columns: readonly ColumnFacts[];
   uniques: readonly { columns: readonly string[]; nullsEqual: boolean }[];
   /** Unique indexes on expressions or part of the table, and exclusion constraints. */
   uncheckedIndexes: readonly string[];
+  /** Foreign keys with a period, to or from this table. */
+  uncheckedKeys: readonly string[];
   foreignKeys: readonly ForeignKey[];
   /** The app's own triggers. */
   triggers: readonly { name: string; events: readonly ('I' | 'U' | 'D')[] }[];
+}
+
+export interface ForeignCode {
+  /** Such as `function public.touch()` or `trigger touch on public.products`. */
+  name: string;
+  owner: string;
+  /** Whether it already runs when a row is read, and not only when one is written. */
+  onRead: boolean;
 }
 
 export interface ColumnFacts {
@@ -98,12 +118,21 @@ export interface ColumnFacts {
   generated: boolean;
   /** GENERATED ALWAYS AS IDENTITY. PostgreSQL never lets an update choose its value. */
   fixed: boolean;
+  /** Whether a new row must give a value, because the column is NOT NULL and has no default. */
+  required: boolean;
+  /** Whether a rule keeps its values out of the log. */
+  redacted: boolean;
 }
 
 export interface ForeignKey {
   columns: readonly string[];
   parent: string;
   parentColumns: readonly string[];
+  /**
+   * Whether PostgreSQL wants a parent with exactly these values. Not if the key isn't enforced, or if
+   * it has a period, which several rows can cover together.
+   */
+  exact: boolean;
   /** What happens to the child when its parent is deleted. */
   onDelete: 'nothing' | 'delete' | 'overwrite';
   deferrable: boolean;
@@ -111,7 +140,7 @@ export interface ForeignKey {
 
 export interface Rule {
   id: number;
-  kind: 'counter' | 'copy' | 'ignore' | 'external';
+  kind: 'counter' | 'copy' | 'ignore' | 'external' | 'redact';
   table: string;
   column: string;
   sourceTable: string | null;

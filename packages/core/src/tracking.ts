@@ -44,7 +44,9 @@ export async function runMigration<T>(
         'select t.oid, unwind.begin_migration(t.oid) from (select $1::regclass::oid) t (oid)',
         [table],
       );
-      oids.push(...rows.map((row) => row.oid));
+      for (const { oid } of rows) {
+        oids.push(oid);
+      }
     }
     const result = await fn(tx);
     await tx.query(

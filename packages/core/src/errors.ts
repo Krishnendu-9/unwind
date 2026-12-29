@@ -1,8 +1,10 @@
 import pg from 'pg';
 import { printable } from './planner/words.js';
 
-/** SQLSTATE codes for a schema, table or function that isn't there. */
-const MISSING = ['3F000', '42P01', '42883'];
+/** SQLSTATE codes for a schema, table, function or column that isn't there. */
+const MISSING = ['3F000', '42P01', '42883', '42703'];
+
+const LOCK_NOT_AVAILABLE = '55P03';
 
 /** Says in one line what went wrong. Never includes the connection string. */
 export function describeError(error: unknown): string {
@@ -14,6 +16,12 @@ export function describeError(error: unknown): string {
   if (error instanceof pg.DatabaseError) {
     if (MISSING.includes(error.code ?? '') && error.message.includes('unwind')) {
       return 'Unwind is not installed in this database, or not up to date. Run: unwind init';
+    }
+    if (error.code === LOCK_NOT_AVAILABLE) {
+      return 'A table is locked by something else, such as a migration. Nothing was changed. Try again in a moment.';
+    }
+    if (error.constraint === 'account_name') {
+      return 'There is already an account with this name.';
     }
     if (error.constraint === 'rule_only_once') {
       return 'There is already a rule like this.';

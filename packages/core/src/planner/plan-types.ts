@@ -41,7 +41,8 @@ export type AskReason =
   | 'changed_after_insert'
   | 'still_referenced'
   | 'schema_changed'
-  | 'needs_other_answer';
+  | 'needs_other_answer'
+  | 'not_recorded';
 
 export type NoteReason =
   | 'already_back'
@@ -108,9 +109,11 @@ export interface Warning {
     | 'external'
     | 'late_copies'
     | 'no_rules'
+    | 'not_recorded'
     | 'refused'
     | 'uncovered_event'
     | 'unchecked_index'
+    | 'untrusted_code'
     | 'unrecorded_children';
   message: string;
 }

@@ -108,6 +108,10 @@ describe('getAction', () => {
     ]);
     const text = renderAction(action, { timeZone: 'UTC' });
     expect(text).toContain('Action');
+    // Rahul is what the app says. The database user is what PostgreSQL knows.
+    expect(action.dbUser).toBe('test');
+    expect(text).toContain('Made by rahul');
+    expect(text).toContain('Database user: test.');
     expect(text).toContain('1 product changed\n  - id 1: price 10.00 → 12345678.90');
     expect(text).toContain('1 product deleted\n  - id 2: name "Blue shoe"');
   });

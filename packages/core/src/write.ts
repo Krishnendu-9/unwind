@@ -180,8 +180,15 @@ export async function verify(
 
   const rows = new RowStore(tx, snapshot.tables);
   await rows.load(expected);
+  // Another row of this undo can get the key of a deleted one.
+  const inUse = new Set(
+    expected.filter(({ cells }) => cells).map(({ table, pk }) => rowKey(table, pk)),
+  );
   for (const { table, pk, cells } of expected) {
     const found = rows.found[rowKey(table, pk)];
+    if (!cells && inUse.has(rowKey(table, pk))) {
+      continue;
+    }
     if (!cells || !found) {
       if (cells || found) {
         throw new UnexpectedResultError(

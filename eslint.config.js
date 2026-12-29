@@ -15,6 +15,21 @@ export default defineConfig(
       '@typescript-eslint/restrict-template-expressions': ['error', { allowNumber: true }],
     },
   },
+  {
+    // A list with an entry for every row can be longer than a function can take arguments.
+    files: ['packages/core/src/**/*.ts'],
+    ignores: ['**/*.test.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            'CallExpression[callee.property.name=/^(push|unshift|min|max|concat)$/] > SpreadElement',
+          message: 'This crashes with a very long list. Use a loop.',
+        },
+      ],
+    },
+  },
   { files: ['**/*.tsx'], ...hooks.configs.flat.recommended },
   prettier,
 );

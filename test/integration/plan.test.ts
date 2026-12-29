@@ -1,4 +1,12 @@
-import { ActionNotFoundError, addRule, plan, renderPlan, track } from '@unwind/core';
+import {
+  ActionNotFoundError,
+  addRule,
+  getAction,
+  plan,
+  renderPlan,
+  TooManyRowsError,
+  track,
+} from '@unwind/core';
 import pg from 'pg';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act as runSql, outline, placeOrder } from '../support/actions.js';
@@ -40,6 +48,36 @@ async function withSettings<T>(options: string, fn: (pool: pg.Pool) => Promise<T
 function withoutTimes(text: string): string {
   return text.replace(/\d{1,2} \w{3,4} \d{4}, \d{2}:\d{2}/g, '<time>');
 }
+
+describe('a limit for the number of rows', () => {
+  it('counts what the action changed, what changed later, and copies', async () => {
+    const mistake = await act('rahul', 'Price', 'update products set price = 1 where id = 1');
+    expect((await plan(pool, mistake, { maxRows: 1 })).items).toHaveLength(1);
+
+    for (const n of [1, 2]) {
+      await act('shop', 'Order', placeOrder(n, 1));
+    }
+    // The stock of the same product changed twice, and two orders copied the price.
+    await expect(plan(pool, mistake, { maxRows: 1 })).rejects.toThrow(TooManyRowsError);
+    expect((await plan(pool, mistake, { maxRows: 2 })).items).toHaveLength(3);
+
+    const large = await act('rahul', 'All prices', 'update products set price = 2');
+    await expect(plan(pool, large, { maxRows: 3 })).rejects.toThrow('more than 3 rows');
+    await expect(getAction(pool, large, { maxRows: 3 })).rejects.toThrow(TooManyRowsError);
+    expect((await getAction(pool, large, { maxRows: 4 })).rows).toHaveLength(4);
+  });
+
+  it('counts copies on their own too', async () => {
+    const mistake = await act('rahul', 'Price', 'update products set price = 1 where id = 1');
+    await act(
+      'shop',
+      'Orders',
+      'insert into orders (customer_id, product_id, quantity, unit_price) values (1, 1, 1, 1), (2, 1, 1, 1)',
+    );
+    await expect(plan(pool, mistake, { maxRows: 1 })).rejects.toThrow(TooManyRowsError);
+    expect((await plan(pool, mistake, { maxRows: 2 })).items).toHaveLength(3);
+  });
+});
 
 describe('plan', () => {
   it('previews the wrong-price story, and changes nothing', async () => {

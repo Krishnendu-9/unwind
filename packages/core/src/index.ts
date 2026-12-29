@@ -1,10 +1,36 @@
+export {
+  addAccount,
+  findAccount,
+  hasAccounts,
+  listAccounts,
+  removeAccount,
+  renderAccounts,
+  ROLES,
+  type Account,
+  type NewAccount,
+  type Role,
+  type StoredAccount,
+} from './accounts.js';
 export { apply, type Answers, type ApplyOptions, type ApplyResult } from './apply.js';
 export { describePlan } from './describe-plan.js';
 export { describeError } from './errors.js';
 export { doctor, renderDoctor, type DoctorReport, type Finding } from './doctor.js';
-export { forget, prune, type ForgetResult, type PruneResult } from './housekeeping.js';
+export {
+  forget,
+  prune,
+  scrub,
+  type ForgetResult,
+  type PruneResult,
+  type ScrubResult,
+} from './housekeeping.js';
 export { install, type InstallResult } from './install.js';
-export { ActionNotFoundError } from './loader.js';
+export {
+  ActionNotFoundError,
+  HiddenRowsError,
+  TooManyRowsError,
+  UntrustedCodeError,
+  type ReadLimits,
+} from './loader.js';
 export {
   describeAction,
   getAction,
@@ -27,7 +53,7 @@ export {
   type ResultView,
   type RowView,
 } from './planner/describe.js';
-export { printable } from './planner/words.js';
+export { printable, visibleCode } from './planner/words.js';
 export type * from './planner/plan-types.js';
 export type { Refusal } from './planner/snapshot.js';
 export type { LateCopy } from './planner/plan.js';
@@ -56,6 +82,7 @@ export {
   type SuggestedLinks,
   type SuggestionResult,
 } from './suggestions.js';
+export { distrustCode, listAppCode, trustCode, type AppCode } from './trust.js';
 export {
   findSchemaDrift,
   runMigration,
@@ -64,3 +91,14 @@ export {
   type SchemaDrift,
   type TrackOptions,
 } from './tracking.js';
+export {
+  compareSeals,
+  readSealLines,
+  renderSealReport,
+  sealLine,
+  sealLog,
+  verifyLog,
+  type KeptSeal,
+  type Seal,
+  type SealReport,
+} from './seal.js';

@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import pg, { type Pool, type PoolClient } from 'pg';
-import { loadSnapshot, sameColumns } from './loader.js';
+import { loadSnapshot, sameColumns, UntrustedCodeError, type ReadLimits } from './loader.js';
 import { asLockedOut, LockedOutError, Patience } from './patience.js';
 import { compareWithApproved, type Approved } from './planner/approval.js';
 import { InvalidAnswersError } from './planner/conflicts.js';
@@ -17,7 +17,7 @@ const LOCK_BATCH = 500;
 /** Answers by group id or item id. An answer for an item wins over the one for its group. */
 export type Answers = Readonly<Record<string, Answer>>;
 
-export interface ApplyOptions {
+export interface ApplyOptions extends ReadLimits {
   /** Who is undoing the action. */
   actor?: string;
   answers?: Answers;
@@ -100,6 +100,7 @@ export async function apply(
   if (outcome.status !== 'applied') {
     return outcome;
   }
+  // Without a limit, because by now the undo has happened and mustn't look like it failed.
   const later = await inTransaction(
     pool,
     async (tx) => findLateCopies(await loadSnapshot(tx, actionId)),
@@ -122,7 +123,7 @@ async function attempt(
   const { answers = {}, actor, statementTimeoutMs = 60_000 } = options;
   const began = performance.now();
   await tx.query(`select set_config('statement_timeout', $1, true)`, [String(statementTimeoutMs)]);
-  const before = compareWithApproved(await loadSnapshot(tx, actionId), approved);
+  const before = compareWithApproved(await loadSnapshot(tx, actionId, options), approved);
   if (before.snapshot.undone.chain.length > 0) {
     return { status: 'already_undone', plan: before.plan };
   }
@@ -136,7 +137,7 @@ async function attempt(
   const patience = await Patience.start(tx, { began, deadline, statementTimeoutMs });
   await lockRows(patience, before.plan, before.snapshot);
   await patience.startWriting();
-  const now = compareWithApproved(await loadSnapshot(tx, actionId), approved);
+  const now = compareWithApproved(await loadSnapshot(tx, actionId, options), approved);
   const { snapshot, plan: current, newCopies } = now;
   if (snapshot.undone.chain.length > 0) {
     return { status: 'already_undone', plan: current };
@@ -149,6 +150,13 @@ async function attempt(
   if (writes.length === 0) {
     return { status: 'unchanged', plan: current };
   }
+  // Reading ran none of it, but writing would.
+  const written = [...new Set(writes.map(({ table }) => table))];
+  const foreign = written.flatMap((table) => snapshot.tables[table]?.foreignCode ?? []);
+  if (foreign.length > 0) {
+    throw new UntrustedCodeError(foreign);
+  }
+  const code = await readForeignCode(tx, written);
   const { label } = current.action;
   await tx.query(
     `select set_config('unwind.label', $1, true), set_config('unwind.actor', $2, true),
@@ -162,6 +170,7 @@ async function attempt(
   // Runs every check and trigger that was waiting for the commit, so that they are verified too.
   await tx.query('set constraints all immediate');
   await verify(tx, writes, snapshot);
+  await assertSameCode(tx, written, code);
 
   const { rows } = await tx.query<{ run_id: string; undo_action_id: string }>(
     'select run_id, undo_action_id from unwind.finish_undo($1, $2, $3, $4)',
@@ -180,6 +189,42 @@ async function attempt(
     sideEffects: await findSideEffects(tx, undoActionId, writes),
     newCopies,
   };
+}
+
+interface CodeVersion {
+  name: string;
+  owner: string;
+  trusted: boolean;
+  version: string;
+}
+
+/** Fully qualified, because code that just ran could have changed where names are looked up. */
+async function readForeignCode(tx: PoolClient, tables: readonly string[]): Promise<CodeVersion[]> {
+  const { rows } = await tx.query<CodeVersion>(
+    'select name, owner, trusted, version from unwind.foreign_code_now($1::pg_catalog.text[])',
+    [tables],
+  );
+  return rows;
+}
+
+/**
+ * Functions can be replaced and triggers added while the undo runs. If that happened, or if an app
+ * trigger changed a table with code that nobody approved, everything is rolled back.
+ */
+async function assertSameCode(
+  tx: PoolClient,
+  tables: readonly string[],
+  before: readonly CodeVersion[],
+): Promise<void> {
+  const after = new Map((await readForeignCode(tx, tables)).map((code) => [code.name, code]));
+  const untrusted = [...after.values()].find(({ trusted }) => !trusted);
+  const replaced = before.find(({ name, version }) => after.get(name)?.version !== version);
+  const problem = untrusted ?? replaced;
+  if (problem) {
+    throw new UnexpectedResultError(
+      `Code of ${problem.owner} that ${untrusted ? 'nobody has approved' : 'was changed at the same moment'} may have run: ${problem.name}. See: unwind trust`,
+    );
+  }
 }
 
 /** Checks the answers against the plan and returns the ids of the items to restore. */

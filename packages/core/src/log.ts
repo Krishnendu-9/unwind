@@ -1,14 +1,26 @@
 import type { Pool, PoolClient } from 'pg';
-import { ActionNotFoundError, loadChanges, loadErasures, loadRefusals } from './loader.js';
+import {
+  ActionNotFoundError,
+  areRefusalsMissing,
+  loadChanges,
+  loadErasures,
+  loadRefusals,
+  type ReadLimits,
+} from './loader.js';
 import { foldChanges, netChangedColumns } from './planner/fold.js';
 import { groupBy, showKey } from './planner/describe.js';
 import { formatTime, toText, type RenderOptions } from './planner/render.js';
 import type { ActionInfo, Refusal } from './planner/snapshot.js';
 import type { Cells, JsonText } from './planner/values.js';
-import { count, plain, showValue } from './planner/words.js';
+import { count, plain, REFUSALS_MISSING, showValue } from './planner/words.js';
 import { inTransaction } from './transaction.js';
 
 export interface ActionSummary extends ActionInfo {
+  /**
+   * The database user that was connected. The app says who the actor was, but it can't choose this.
+   * Null for actions from before Unwind recorded it.
+   */
+  dbUser: string | null;
   /** How many rows were inserted, updated and deleted in each table. */
   changes: { table: string; op: 'I' | 'U' | 'D'; rows: number }[];
   /** The action that this one undid. */
@@ -55,6 +67,8 @@ export interface ChangedRow {
   after: Cells | null;
   /** Columns whose value is different after the action. Only for updates. */
   changed: string[];
+  /** Columns whose value isn't in the log. */
+  unrecorded: readonly string[];
 }
 
 export interface ActionDetail extends ActionSummary {
@@ -64,9 +78,15 @@ export interface ActionDetail extends ActionSummary {
   erased: { table: string; changes: number }[];
   /** What was refused because of its rows while the action was in effect. */
   refusals: Refusal[];
+  /** Whether so many were reported in that time that some weren't kept. */
+  refusalsMissing: boolean;
 }
 
-export async function getAction(pool: Pool, actionId: number): Promise<ActionDetail> {
+export async function getAction(
+  pool: Pool,
+  actionId: number,
+  limits: ReadLimits = {},
+): Promise<ActionDetail> {
   return inTransaction(
     pool,
     async (tx) => {
@@ -74,16 +94,19 @@ export async function getAction(pool: Pool, actionId: number): Promise<ActionDet
       if (!summary) {
         throw new ActionNotFoundError(actionId);
       }
-      const folded = foldChanges(await loadChanges(tx, actionId));
+      const folded = foldChanges(await loadChanges(tx, actionId, limits));
       const rows = folded.map((row): ChangedRow => {
-        const { table, pk, before, after } = row;
+        const { table, pk, before, after, unrecorded } = row;
         const op = !before ? 'I' : !after ? 'D' : 'U';
-        return { table, op, pk, before, after, changed: netChangedColumns(row) };
+        const changed = op === 'U' ? [...netChangedColumns(row), ...row.unrecordedChanges] : [];
+        return { table, op, pk, before, after, changed, unrecorded };
       });
       const erased = (await loadErasures(tx, actionId))
         .filter(({ own }) => own)
         .map(({ table, changes }) => ({ table, changes }));
       const { undoneBy } = summary;
+      // After an even number of undos the action is in effect again.
+      const until = undoneBy.length % 2 === 1 ? undoneBy.at(-1) : undefined;
       const refusals = await loadRefusals(
         tx,
         actionId,
@@ -91,10 +114,10 @@ export async function getAction(pool: Pool, actionId: number): Promise<ActionDet
           { table, pk },
           { table, pk: currentPk },
         ]),
-        // After an even number of undos the action is in effect again.
-        undoneBy.length % 2 === 1 ? undoneBy.at(-1) : undefined,
+        until,
       );
-      return { ...summary, rows, erased, refusals };
+      const refusalsMissing = await areRefusalsMissing(tx, actionId, until);
+      return { ...summary, rows, erased, refusals, refusalsMissing };
     },
     'isolation level repeatable read read only',
   );
@@ -107,20 +130,22 @@ async function loadSummaries(
   values: unknown[],
 ): Promise<ActionSummary[]> {
   const { rows } = await tx.query<ActionSummary>(
-    `select a.id::int as id, a.label, a.actor, a.source, a.undoes_action_id::int as undoes,
-            to_char(a.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as at,
+    `select unwind_action.id::int as id, unwind_action.label, unwind_action.actor,
+            unwind_action.source, unwind_action.db_user as "dbUser",
+            unwind_action.undoes_action_id::int as undoes,
+            to_char(unwind_action.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as at,
             (select coalesce(jsonb_agg(c order by c."table", c.op), '[]') from (
                select table_name as "table", op, count(distinct pk) as rows
-               from unwind.change where action_id = a.id group by 1, 2) c) as changes,
+               from unwind.change where action_id = unwind_action.id group by 1, 2) c) as changes,
             (with recursive chain (id, n) as (
                select undo_action_id, 1 from unwind.undo_run
-               where target_action_id = a.id and status = 'applied'
+               where target_action_id = unwind_action.id and status = 'applied'
                union all
                select r.undo_action_id, c.n + 1 from chain c
                join unwind.undo_run r on r.target_action_id = c.id and r.status = 'applied'
              ) select coalesce(jsonb_agg(id order by n), '[]') from chain) as "undoneBy"
-     from (select * from unwind.action where ${chosen}) a
-     order by a.id desc`,
+     from (select * from unwind.action where ${chosen}) unwind_action
+     order by unwind_action.id desc`,
     values,
   );
   return rows;
@@ -171,6 +196,7 @@ export function renderAction(action: ActionDetail, options: RenderOptions = {}):
   const lines = [
     `Action ${action.id}: ${action.label ?? 'no description'}`,
     `Made by ${action.actor ?? 'someone unknown'}, ${formatTime(action.at, options.timeZone)}.`,
+    ...(action.dbUser === null ? [] : [`Database user: ${action.dbUser}.`]),
     ...(undone === null ? [] : [undone]),
   ];
   const kindOf = ({ op, changed }: ChangedRow): string =>
@@ -182,7 +208,9 @@ export function renderAction(action: ActionDetail, options: RenderOptions = {}):
     }
     lines.push('', `${count(group.length, first.table)} ${kindOf(first)}`);
     const shown = options.expand ? group : group.slice(0, ROWS_SHOWN);
-    lines.push(...shown.map((row) => `  - ${describeRow(row, options.expand ?? false)}`));
+    for (const row of shown) {
+      lines.push(`  - ${describeRow(row, options.expand ?? false)}`);
+    }
     if (group.length > shown.length) {
       lines.push(`  - and ${group.length - shown.length} more`);
     }
@@ -210,10 +238,17 @@ export function renderAction(action: ActionDetail, options: RenderOptions = {}):
       lines.push(`  - and ${action.refusals.length - shown.length} more`);
     }
   }
+  if (action.refusalsMissing) {
+    lines.push('', REFUSALS_MISSING);
+  }
   return toText(lines);
 }
 
-function describeRow({ pk, before, after, changed }: ChangedRow, whole: boolean): string {
+function describeRow(
+  { pk, before, after, changed, unrecorded }: ChangedRow,
+  whole: boolean,
+): string {
+  const missing = '(not in the log)';
   const show = (cells: Cells | null, name: string): string => {
     const text = showValue(cells?.[name] ?? 'null');
     const letters = Array.from(text);
@@ -224,9 +259,16 @@ function describeRow({ pk, before, after, changed }: ChangedRow, whole: boolean)
   const key = Object.keys(JSON.parse(pk) as object);
   const cells =
     before && after
-      ? changed.map((name) => `${plain(name)} ${show(before, name)} → ${show(after, name)}`)
-      : Object.keys(before ?? after ?? {})
-          .filter((name) => !key.includes(name))
-          .map((name) => `${plain(name)} ${show(before ?? after, name)}`);
+      ? changed.map((name) =>
+          unrecorded.includes(name)
+            ? `${plain(name)} changed ${missing}`
+            : `${plain(name)} ${show(before, name)} → ${show(after, name)}`,
+        )
+      : [
+          ...Object.keys(before ?? after ?? {})
+            .filter((name) => !key.includes(name))
+            .map((name) => `${plain(name)} ${show(before ?? after, name)}`),
+          ...unrecorded.map((name) => `${plain(name)} ${missing}`),
+        ];
   return [showKey(pk), cells.join(', ')].filter(Boolean).join(': ');
 }

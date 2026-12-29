@@ -8,6 +8,7 @@ import {
   rowKey,
   type ActionInfo,
   type Erasure,
+  type ForeignCode,
   type History,
   type LaterChange,
   type LoggedChange,
@@ -21,6 +22,7 @@ import {
   type WrittenCopy,
 } from './planner/snapshot.js';
 import { toJsonObject, type Cells, type JsonText } from './planner/values.js';
+import { describeForeignCode } from './planner/words.js';
 import { listApprovedRules } from './rules.js';
 
 export class ActionNotFoundError extends Error {
@@ -30,17 +32,69 @@ export class ActionNotFoundError extends Error {
   }
 }
 
+/** With row-level security, a row that is hidden from the user looks like a deleted one. */
+export class HiddenRowsError extends Error {
+  constructor(table: string) {
+    super(
+      `Row-level security on ${table} can hide rows from this database user, and Unwind can't tell a hidden row from a deleted one. Give the user a policy with using (true) for reading and updating, or BYPASSRLS`,
+    );
+    this.name = 'HiddenRowsError';
+  }
+}
+
+/** Thrown instead of running code that belongs to someone who would gain our rights by it. */
+export class UntrustedCodeError extends Error {
+  constructor(code: readonly ForeignCode[]) {
+    super(describeForeignCode(code));
+    this.name = 'UntrustedCodeError';
+  }
+}
+
+/** What a program that works for several people at once can afford for one of them. */
+export interface ReadLimits {
+  /**
+   * The most rows to read of each kind: rows the action changed, later changes to them, and copies.
+   * All of them have to fit into memory.
+   */
+  maxRows?: number;
+}
+
+/** Thrown before more rows are read than `maxRows` allows. */
+export class TooManyRowsError extends Error {
+  constructor(actionId: number, maxRows: number) {
+    super(
+      `Action ${actionId} involves more than ${maxRows} rows, which is too many to handle here. The command line has no limit: unwind plan ${actionId}`,
+    );
+    this.name = 'TooManyRowsError';
+  }
+}
+
+/** Refuses to read a table if that alone would run someone else's code. */
+export function assertReadable({ name, hidesRows, foreignCode }: TableFacts): void {
+  if (hidesRows) {
+    throw new HiddenRowsError(name);
+  }
+  const runs = foreignCode.filter(({ onRead }) => onRead);
+  if (runs.length > 0) {
+    throw new UntrustedCodeError(runs);
+  }
+}
+
 /**
  * Reads everything the planner needs to decide about one action. All of the planner's database
  * reads are in this file and catalog.ts. The caller provides the transaction.
  */
-export async function loadSnapshot(tx: PoolClient, actionId: number): Promise<Snapshot> {
+export async function loadSnapshot(
+  tx: PoolClient,
+  actionId: number,
+  limits: ReadLimits = {},
+): Promise<Snapshot> {
   await matchCaptureFormats(tx);
   const action = (await loadActions(tx, [actionId]))[actionId];
   if (!action) {
     throw new ActionNotFoundError(actionId);
   }
-  const changes = await loadChanges(tx, actionId);
+  const changes = await loadChanges(tx, actionId, limits);
   const rules = await listApprovedRules(tx);
   const tables = await loadTableFacts(tx, [
     ...new Set([
@@ -56,12 +110,15 @@ export async function loadSnapshot(tx: PoolClient, actionId: number): Promise<Sn
     { table, pk: currentPk },
   ]);
   await rows.load(ownRows);
-  const copies = await loadCopies(tx, actionId, changes, rules, rows);
+  const copies = await loadCopies(tx, actionId, changes, rules, rows, limits);
 
-  const laterChanges = await loadLaterChanges(tx, actionId, changes[0]?.id ?? 0, [
-    ...ownRows,
-    ...copies.map(({ source }) => source),
-  ]);
+  const laterChanges = await loadLaterChanges(
+    tx,
+    actionId,
+    changes[0]?.id ?? 0,
+    [...ownRows, ...copies.map(({ source }) => source)],
+    limits,
+  );
   const involved = new Set([...changes, ...copies].map(({ table }) => table));
   const history: History = {
     action,
@@ -77,6 +134,7 @@ export async function loadSnapshot(tx: PoolClient, actionId: number): Promise<Sn
     events: await loadEvents(tx, actionId, [...involved]),
     erasures: await loadErasures(tx, actionId),
     refusals: await loadRefusals(tx, actionId, ownRows),
+    refusalsMissing: await areRefusalsMissing(tx, actionId),
     undone: await loadUndoHistory(tx, actionId),
   };
   return { ...history, matches: await lookUp(tx, neededProbes(history), tables) };
@@ -104,15 +162,39 @@ async function loadActions(
   return Object.fromEntries(rows.map((row) => [Number(row.id), { ...row, id: Number(row.id) }]));
 }
 
-export async function loadChanges(tx: PoolClient, actionId: number): Promise<LoggedChange[]> {
+/** One more than allowed, to notice that there are too many. Null means all. */
+function rowsToRead({ maxRows = Infinity }: ReadLimits): number | null {
+  return maxRows === Infinity ? null : maxRows + 1;
+}
+
+function assertNotTooMany(
+  rows: readonly unknown[],
+  actionId: number,
+  { maxRows = Infinity }: ReadLimits,
+): void {
+  if (rows.length > maxRows) {
+    throw new TooManyRowsError(actionId, maxRows);
+  }
+}
+
+export async function loadChanges(
+  tx: PoolClient,
+  actionId: number,
+  limits: ReadLimits = {},
+): Promise<LoggedChange[]> {
   const { rows } = await tx.query<LoggedChange & { id: string }>(
     `select id, table_name as "table", op, pk::text as pk, new_pk::text as "newPk",
             unwind.cells(old_row) as before, unwind.cells(new_row) as after,
+            unwind_change.unrecorded, array(
+              select col from unnest(changed_cols) col where col = any (unwind_change.unrecorded)
+            ) as "unrecordedChanges",
             schema_version as "schemaVersion"
-     from unwind.change where action_id = $1
-     order by unwind.change.id`,
-    [actionId],
+     from unwind.change unwind_change where action_id = $1
+     order by unwind_change.id
+     limit $2`,
+    [actionId, rowsToRead(limits)],
   );
+  assertNotTooMany(rows, actionId, limits);
   return rows.map((row) => ({ ...row, id: Number(row.id) }));
 }
 
@@ -126,6 +208,7 @@ async function loadLaterChanges(
   actionId: number,
   afterId: number,
   refs: readonly RowRef[],
+  limits: ReadLimits,
 ): Promise<LaterChange[]> {
   const unique = uniqueRefs(refs);
   const { rows } = await tx.query<LaterChange & { id: string; actionId: string }>(
@@ -150,9 +233,17 @@ async function loadLaterChanges(
               order by 1
             ) else '{}' end as touched
      from found join unwind.change c using (id)
-     order by c.id`,
-    [unique.map(({ table }) => table), unique.map(({ pk }) => pk), actionId, afterId],
+     order by c.id
+     limit $5`,
+    [
+      unique.map(({ table }) => table),
+      unique.map(({ pk }) => pk),
+      actionId,
+      afterId,
+      rowsToRead(limits),
+    ],
   );
+  assertNotTooMany(rows, actionId, limits);
   return rows.map((row) => ({ ...row, id: Number(row.id), actionId: Number(row.actionId) }));
 }
 
@@ -214,6 +305,24 @@ export async function loadRefusals(
   return rows;
 }
 
+/** Whether so many refusals were reported in that time that some weren't kept. */
+export async function areRefusalsMissing(
+  tx: PoolClient,
+  actionId: number,
+  until?: number,
+): Promise<boolean> {
+  const { rows } = await tx.query<{ missing: boolean }>(
+    `select exists (
+       select from unwind.refusal_gap
+       where hour > (select created_at from unwind.action where id = $1) - interval '1 hour'
+         and ($2::bigint is null
+           or hour < (select created_at from unwind.action where id = $2))
+     ) as missing`,
+    [actionId, until ?? null],
+  );
+  return rows[0]?.missing ?? false;
+}
+
 async function loadUndoHistory(tx: PoolClient, actionId: number): Promise<UndoHistory> {
   const { rows } = await tx.query<{ chain: number[]; items: string[] }>(
     `with recursive chain (id, n) as (
@@ -249,8 +358,9 @@ export class RowStore {
       if (!facts || facts.pk.length === 0) {
         continue;
       }
+      assertReadable(facts);
       const { rows } = await this.#tx.query<{ pk: JsonText; cells: Cells }>(
-        `select wanted.pk, unwind.cells(to_jsonb("unwind row".*)) as cells
+        `select wanted.pk, unwind.current_cells("unwind row".*) as cells
          from unnest($1::text[]) wanted (pk)
          cross join lateral jsonb_populate_record(null::${table}, wanted.pk::jsonb) "unwind key"
          join ${table} "unwind row" on ${sameColumns(facts.pk, false)}`,
@@ -285,7 +395,12 @@ async function lookUp(
   for (const probe of probes) {
     matches[probeKey(probe)] = [];
     const shape = JSON.stringify([probe.table, Object.keys(probe.values), probe.nullsEqual]);
-    batches.set(shape, [...(batches.get(shape) ?? []), probe]);
+    const batch = batches.get(shape);
+    if (batch) {
+      batch.push(probe);
+    } else {
+      batches.set(shape, [probe]);
+    }
   }
   for (const batch of batches.values()) {
     const [first] = batch;
@@ -293,15 +408,23 @@ async function lookUp(
       continue;
     }
     const { table, nullsEqual } = first;
+    const facts = tables[table];
+    if (facts) {
+      assertReadable(facts);
+    }
+    const key = facts?.pk ?? [];
+    // Only the key is turned into jsonb. The other columns may hold something that jsonb can't.
+    const keyValues = key.map((name) => `to_jsonb("unwind row".${pg.escapeIdentifier(name)})`);
     const { rows } = await tx.query<{ n: number; pk: JsonText }>(
       `select wanted.n::int as n, coalesce((
-         select jsonb_object_agg(name, to_jsonb("unwind row".*) -> name) from unnest($2::text[]) name
+         select jsonb_object_agg(name, value)
+         from unnest($2::text[], array[${keyValues.join(', ')}]::jsonb[]) k (name, value)
        ), '{}')::text as pk
        from unnest($1::text[]) with ordinality wanted (cells, n)
        cross join lateral jsonb_populate_record(null::${table}, wanted.cells::jsonb) "unwind key"
        join ${table} "unwind row" on ${sameColumns(Object.keys(first.values), nullsEqual)}
        order by 1, 2`,
-      [batch.map(({ values }) => toJsonObject(values)), tables[table]?.pk ?? []],
+      [batch.map(({ values }) => toJsonObject(values)), key],
     );
     for (const { n, pk } of rows) {
       const probe = batch[n - 1];
@@ -331,6 +454,7 @@ async function loadCopies(
   changes: readonly LoggedChange[],
   rules: readonly Rule[],
   rows: RowStore,
+  limits: ReadLimits,
 ): Promise<WrittenCopy[]> {
   let sources: CopySource[] = foldChanges(changes).flatMap((row) =>
     netChangedColumns(row).map((column) => ({
@@ -342,14 +466,14 @@ async function loadCopies(
     })),
   );
   const seen = new Set(sources.map(({ table, pk, column }) => cellKey(table, pk, column)));
-  const copies: WrittenCopy[] = [];
+  let copies: WrittenCopy[] = [];
   while (sources.length > 0) {
     const found: WrittenCopy[] = [];
     for (const rule of rules.filter(({ kind }) => kind === 'copy')) {
       const matching = sources.filter(
         ({ table, column }) => table === rule.sourceTable && column === rule.sourceColumn,
       );
-      for (const copy of await findCopies(tx, actionId, rule, matching)) {
+      for (const copy of await findCopies(tx, actionId, rule, matching, limits)) {
         const key = cellKey(copy.table, copy.pk, copy.column);
         if (!seen.has(key)) {
           seen.add(key);
@@ -357,8 +481,9 @@ async function loadCopies(
         }
       }
     }
+    assertNotTooMany([...copies, ...found], actionId, limits);
     await rows.load(found);
-    copies.push(...found);
+    copies = [...copies, ...found];
     sources = found.map(({ table, pk, column, firstWriteId }) => ({
       table,
       pk,
@@ -375,6 +500,7 @@ async function findCopies(
   actionId: number,
   rule: Rule,
   sources: readonly CopySource[],
+  limits: ReadLimits,
 ): Promise<WrittenCopy[]> {
   const join = Object.entries(rule.join ?? {});
   const wanted = sources.flatMap((source) => {
@@ -392,26 +518,29 @@ async function findCopies(
          select jsonb_object_agg(name, c.new_row -> name) from unnest($3::text[]) name
        ) as key
        from unwind.change c
-       where c.table_name = $4 and c.action_id <> $5 and c.id > $6 and c.op <> 'D'
-         and (c.op = 'I' or $7 = any (c.changed_cols) or exists (
+       where c.table_name = $4 and c.action_id <> $5 and c.op <> 'D'
+         and c.id > (select min(since) from unnest($2::bigint[]) since)
+         and (c.op = 'I' or $6 = any (c.changed_cols) or exists (
            select from unwind.targeted_column t
-           where t.action_id = c.action_id and t.table_name = c.table_name and t.column_name = $7))
+           where t.action_id = c.action_id and t.table_name = c.table_name and t.column_name = $6))
      )
      select wanted.n::int as n, w.pk::text as pk, min(w.id) as first, max(w.id) as last
      from unnest($1::text[], $2::bigint[]) with ordinality wanted (key, since, n)
      join written w on w.key = wanted.key::jsonb and w.id > wanted.since
      group by wanted.n, w.pk
-     order by min(w.id)`,
+     order by min(w.id)
+     limit $7`,
     [
       wanted.map(({ key }) => key),
       wanted.map(({ source }) => source.since),
       join.map(([column]) => column),
       rule.table,
       actionId,
-      Math.min(...wanted.map(({ source }) => source.since)),
       rule.column,
+      rowsToRead(limits),
     ],
   );
+  assertNotTooMany(rows, actionId, limits);
   return rows.flatMap(({ n, pk, first, last }) => {
     const source = wanted[n - 1]?.source;
     return source

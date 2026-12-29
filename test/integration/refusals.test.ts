@@ -113,6 +113,73 @@ describe('refused attempts', () => {
     expect(await warnings(mistake)).toEqual([]);
   });
 
+  it('are shortened, so that a report never becomes a large one', async () => {
+    const long = 'ab'.repeat(100_000);
+    await recordRefusal(pool, {
+      table: 'customers',
+      pk: { id: 1 },
+      label: long,
+      reason: long,
+      actor: long,
+    });
+    const { rows } = await pool.query(
+      'select length(label) as label, length(reason) as reason, length(actor) as actor from unwind.refused_attempt',
+    );
+    expect(rows).toEqual([{ label: 500, reason: 500, actor: 200 }]);
+
+    await pool.query("create table coupon (code text primary key); select unwind.track('coupon')");
+    await expect(
+      recordRefusal(pool, { table: 'coupon', pk: { code: long }, label: 'x' }),
+    ).rejects.toThrow('too long');
+  });
+
+  describe('when there are too many', () => {
+    /** As if the app had reported 9,999 refusals of another customer at this time. */
+    const flood = (ago: string): Promise<unknown> =>
+      pool.query(
+        `insert into unwind.refused_attempt (label, refs, created_at)
+         select 'Flood', '{"table": "public.customers", "pk": {"id": "2"}}', clock_timestamp() - $1::interval
+         from generate_series(1, 9999)`,
+        [ago],
+      );
+    const count = async (): Promise<number> =>
+      (await pool.query('select from unwind.refused_attempt')).rowCount ?? 0;
+
+    it('are no longer kept, and the preview says that some are missing', async () => {
+      const before = await act('Rename', "update products set name = 'X' where id = 1");
+      const mistake = await act('Delete customer', 'delete from customers where id = 1');
+      await flood('0');
+      await refuse('customers', 1, 'The last one');
+      expect((await warnings(mistake)).join()).not.toContain('not kept');
+      const preview = await plan(pool, mistake);
+
+      // The app must not fail because of this.
+      await refuse('customers', 1, 'Too many');
+      await refuse('customers', 1, 'Too many');
+      expect(await count()).toBe(10_000);
+      const message = (await warnings(mistake)).join();
+      expect(message).toContain('1 attempt involving');
+      expect(message).toContain('Some reports were not kept');
+      expect(await warnings(before)).toEqual([
+        expect.stringContaining('Some reports were not kept'),
+      ]);
+      expect(renderAction(await getAction(pool, mistake))).toContain('Some reports were not kept');
+      // It is only a remark, so the preview stays valid.
+      expect((await apply(pool, mistake, preview)).status).toBe('applied');
+
+      const later = await act('Rename', "update products set name = 'Y' where id = 2");
+      await pool.query("update unwind.refusal_gap set hour = hour - interval '1 hour'");
+      expect(await warnings(later)).toEqual([]);
+    });
+
+    it('are kept again after an hour', async () => {
+      await flood('61 minutes');
+      await refuse('customers', 1);
+      await refuse('customers', 1);
+      expect(await count()).toBe(10_001);
+    });
+  });
+
   it.each([
     [{ table: 'customers', pk: { email: 'x' } }, 'primary key of public.customers is id'],
     [{ table: 'customers', pk: {} }, 'primary key of public.customers is id'],
@@ -148,6 +215,7 @@ describe('the app role', () => {
 
     for (const sql of [
       'select * from unwind.refused_attempt',
+      'delete from unwind.refusal_gap',
       'delete from unwind.refused_attempt',
       'insert into unwind.refused_attempt (label) values ($$x$$)',
       'select * from unwind.change',

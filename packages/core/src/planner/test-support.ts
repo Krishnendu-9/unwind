@@ -3,6 +3,7 @@ import {
   probeKey,
   rowKey,
   type ActionInfo,
+  type ColumnFacts,
   type ForeignKey,
   type History,
   type LaterChange,
@@ -18,19 +19,28 @@ export function pk(id: number): JsonText {
   return `{"id": ${id}}`;
 }
 
-function table(name: string, columns: string[], facts: Partial<TableFacts> = {}): TableFacts {
+export function columns(...names: string[]): ColumnFacts[] {
+  return names.map((name) => ({
+    name,
+    generated: name === 'search_text',
+    fixed: false,
+    required: false,
+    redacted: false,
+  }));
+}
+
+function table(name: string, names: string[], facts: Partial<TableFacts> = {}): TableFacts {
   return {
     name: `public.${name}`,
     schemaVersion: 1,
     drift: null,
+    hidesRows: false,
+    foreignCode: [],
     pk: ['id'],
-    columns: ['id', ...columns].map((column) => ({
-      name: column,
-      generated: column === 'search_text',
-      fixed: false,
-    })),
+    columns: columns('id', ...names),
     uniques: [],
     uncheckedIndexes: [],
+    uncheckedKeys: [],
     foreignKeys: [],
     triggers: [],
     ...facts,
@@ -47,6 +57,7 @@ export function foreignKey(
     parent: `public.${parent}`,
     parentColumns: ['id'],
     onDelete: 'nothing',
+    exact: true,
     deferrable: false,
     ...more,
   };
@@ -126,6 +137,8 @@ export function change(
     newPk: oldPk && newPk && oldPk !== newPk ? newPk : null,
     before,
     after,
+    unrecorded: [],
+    unrecordedChanges: [],
     schemaVersion: 1,
   };
 }
@@ -174,6 +187,7 @@ export function snapshot(input: SnapshotInput): Snapshot {
     events: [],
     erasures: [],
     refusals: [],
+    refusalsMissing: false,
     undone: { chain: [], plannedItems: [] },
     ...input,
     tables: Object.fromEntries(tables.map((facts) => [facts.name, facts])),

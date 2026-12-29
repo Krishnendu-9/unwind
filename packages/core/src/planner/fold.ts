@@ -13,6 +13,10 @@ export interface FoldedRow {
   before: Cells | null;
   /** Null if the action deleted the row. */
   after: Cells | null;
+  /** Columns that the log doesn't have for every change. They are in neither `before` nor `after`. */
+  unrecorded: readonly string[];
+  /** Those of them that were given another value at least once. */
+  unrecordedChanges: readonly string[];
   firstChangeId: number;
   lastChangeId: number;
   schemaVersion: number;
@@ -27,12 +31,17 @@ export interface FoldedRow {
 export function foldChanges(changes: readonly LoggedChange[]): FoldedRow[] {
   const all: FoldedRow[] = [];
   const byKey = new Map<string, FoldedRow>();
+  const parts = new Map<FoldedRow, LoggedChange[]>();
 
   for (const change of changes) {
     const key = rowKey(change.table, change.pk);
     let row = byKey.get(key);
     if (row) {
-      row.consistent &&= sameRow(row.after, change.before);
+      row.unrecorded = union(row.unrecorded, change.unrecorded);
+      row.consistent &&= sameRow(
+        without(row.after, row.unrecorded),
+        without(change.before, row.unrecorded),
+      );
       row.after = change.after;
       row.lastChangeId = change.id;
       row.consistent &&= row.schemaVersion === change.schemaVersion;
@@ -43,6 +52,8 @@ export function foldChanges(changes: readonly LoggedChange[]): FoldedRow[] {
         currentPk: change.pk,
         before: change.before,
         after: change.after,
+        unrecorded: change.unrecorded,
+        unrecordedChanges: [],
         firstChangeId: change.id,
         lastChangeId: change.id,
         schemaVersion: change.schemaVersion,
@@ -50,6 +61,12 @@ export function foldChanges(changes: readonly LoggedChange[]): FoldedRow[] {
       };
       all.push(row);
       byKey.set(key, row);
+    }
+    const own = parts.get(row);
+    if (own) {
+      own.push(change);
+    } else {
+      parts.set(row, [change]);
     }
     if (change.newPk !== null) {
       const newKey = rowKey(change.table, change.newPk);
@@ -64,7 +81,29 @@ export function foldChanges(changes: readonly LoggedChange[]): FoldedRow[] {
       byKey.set(newKey, row);
     }
   }
+  for (const row of all) {
+    if (row.unrecorded.length > 0) {
+      const changed = (parts.get(row) ?? []).flatMap((change) => [
+        ...change.unrecordedChanges,
+        ...netChangedColumns(change),
+      ]);
+      row.unrecordedChanges = row.unrecorded.filter((name) => changed.includes(name));
+      row.before = without(row.before, row.unrecorded);
+      row.after = without(row.after, row.unrecorded);
+    }
+  }
   return all.filter((row) => row.before !== null || row.after !== null);
+}
+
+function union(a: readonly string[], b: readonly string[]): readonly string[] {
+  return b.length === 0 ? a : [...new Set([...a, ...b])];
+}
+
+/** The row without some columns. */
+export function without<T extends Cells | null>(cells: T, names: readonly string[]): T | Cells {
+  return cells === null || names.length === 0
+    ? cells
+    : Object.fromEntries(Object.entries(cells).filter(([name]) => !names.includes(name)));
 }
 
 export function sameRow(a: Cells | null, b: Cells | null): boolean {
@@ -78,7 +117,7 @@ export function sameRow(a: Cells | null, b: Cells | null): boolean {
 }
 
 /** Columns whose value the action changed, taking all its changes together. */
-export function netChangedColumns(row: FoldedRow): string[] {
+export function netChangedColumns(row: Pick<FoldedRow, 'before' | 'after'>): string[] {
   const { before, after } = row;
   if (!before || !after) {
     return [];

@@ -59,7 +59,9 @@ function dependenciesOf(draft: Draft, siblings: readonly Draft[], history: Histo
   const current = history.currentRows[rowKey(draft.table, draft.pk)] ?? {};
   if (write.kind === 'delete_row') {
     for (const child of Object.values(history.tables)) {
-      for (const key of child.foreignKeys.filter(({ parent }) => parent === draft.table)) {
+      for (const key of child.foreignKeys.filter(
+        ({ parent, exact }) => exact && parent === draft.table,
+      )) {
         const values = pick(current, key.parentColumns, key.columns);
         if (values) {
           const probe = { table: child.name, values, nullsEqual: false };
@@ -73,7 +75,7 @@ function dependenciesOf(draft: Draft, siblings: readonly Draft[], history: Histo
   const row = write.kind === 'reinsert_row' ? write.row : restoredRow(current, siblings);
   const involved = (columns: readonly string[]): boolean =>
     write.kind === 'reinsert_row' || columns.includes(write.column);
-  for (const key of facts.foreignKeys.filter(({ columns }) => involved(columns))) {
+  for (const key of facts.foreignKeys.filter(({ columns, exact }) => exact && involved(columns))) {
     const values = pick(row, key.columns, key.parentColumns);
     const pointsAtItself =
       key.parent === draft.table &&
@@ -87,7 +89,9 @@ function dependenciesOf(draft: Draft, siblings: readonly Draft[], history: Histo
       });
     }
   }
-  for (const { columns, nullsEqual } of facts.uniques.filter((unique) =>
+  // A row that comes back under a key that is in use was already turned into a question.
+  const primary = write.kind === 'restore_value' ? [{ columns: facts.pk, nullsEqual: false }] : [];
+  for (const { columns, nullsEqual } of [...primary, ...facts.uniques].filter((unique) =>
     involved(unique.columns),
   )) {
     const values = pick(row, columns, columns, nullsEqual);
@@ -181,8 +185,11 @@ export function arrange(
   const { stuck, ...settled } = orderDrafts(goingAhead, dependencies, snapshot);
   const problem = blocked ?? stuck[0];
   if (problem) {
+    const why = blocked
+      ? 'it depends on another row that they leave as it is'
+      : 'it and other rows would have to change places, and the database accepts no order for that';
     throw new InvalidAnswersError(
-      `The row ${showKey(problem.pk)} of ${plain(problem.table)} can't be put back with these answers, because it depends on another row that they leave as it is`,
+      `The row ${showKey(problem.pk)} of ${plain(problem.table)} can't be put back with these answers, because ${why}`,
     );
   }
   return settled;

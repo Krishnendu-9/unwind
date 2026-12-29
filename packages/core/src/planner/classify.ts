@@ -1,4 +1,4 @@
-import { netChangedColumns, sameRow, type FoldedRow } from './fold.js';
+import { netChangedColumns, sameRow, without, type FoldedRow } from './fold.js';
 import type { AskReason, NoteReason, Write } from './plan-types.js';
 import {
   indexByRow,
@@ -115,6 +115,25 @@ function classifyUpdate(context: RowContext, before: Cells, after: Cells): void 
     context.note('deleted_later');
     return;
   }
+  for (const column of row.unrecordedChanges) {
+    const kind = columnRule(history.rules, row.table, column)?.kind;
+    if (kind === 'external') {
+      result.external.add(`${row.table}.${column}`);
+    } else if (
+      kind !== 'ignore' &&
+      !facts.columns.some(({ name, generated }) => name === column && generated)
+    ) {
+      result.drafts.push({
+        row,
+        table: row.table,
+        pk: row.currentPk,
+        column,
+        ask: 'not_recorded',
+        write: null,
+        laterBy: later.filter((change) => change.touched.includes(column)).map(actionOf),
+      });
+    }
+  }
   for (const column of netChangedColumns(row)) {
     const from = after[column];
     const to = before[column];
@@ -214,13 +233,17 @@ function classifyCounter(
 function classifyDelete(context: RowContext, before: Cells): void {
   const { row, facts, history, result, later } = context;
   const current = history.currentRows[rowKey(row.table, row.pk)];
-  if (current && sameRow(current, before)) {
+  if (current && sameRow(without(current, row.unrecorded), before)) {
     context.note('already_back');
     return;
   }
   const columns = new Map(facts.columns.map((column) => [column.name, column]));
-  const stillFits = Object.keys(before).every((name) => columns.has(name));
+  const names = [...Object.keys(before), ...row.unrecorded];
+  const stillFits =
+    names.every((name) => columns.has(name)) &&
+    !row.unrecorded.some((name) => columns.get(name)?.required);
   const kept = Object.entries(before).filter(([name]) => !columns.get(name)?.generated);
+  const missing = row.unrecorded.filter((name) => !columns.get(name)?.generated);
   const possible = !current && stillFits;
   result.drafts.push({
     row,
@@ -228,11 +251,13 @@ function classifyDelete(context: RowContext, before: Cells): void {
     pk: row.pk,
     ask: current
       ? 'key_taken'
-      : context.outdated
-        ? 'schema_changed'
-        : later.length > 0
-          ? 'recreated_later'
-          : null,
+      : missing.length > 0
+        ? 'not_recorded'
+        : context.outdated
+          ? 'schema_changed'
+          : later.length > 0
+            ? 'recreated_later'
+            : null,
     write: possible
       ? { kind: 'reinsert_row', table: row.table, pk: row.pk, row: Object.fromEntries(kept) }
       : null,
@@ -252,6 +277,11 @@ function classifyInsert(context: RowContext, after: Cells): void {
 
   for (const [column, value] of Object.entries(after)) {
     if (value !== 'null' && columnRule(history.rules, row.table, column)?.kind === 'external') {
+      result.external.add(`${row.table}.${column}`);
+    }
+  }
+  for (const column of row.unrecorded) {
+    if (columnRule(history.rules, row.table, column)?.kind === 'external') {
       result.external.add(`${row.table}.${column}`);
     }
   }
