@@ -32,6 +32,8 @@ export function foldChanges(changes: readonly LoggedChange[]): FoldedRow[] {
   const all: FoldedRow[] = [];
   const byKey = new Map<string, FoldedRow>();
   const parts = new Map<FoldedRow, LoggedChange[]>();
+  // Keys that a row with an unclear history has left. Another row may still be there.
+  const unclear = new Set<string>();
 
   for (const change of changes) {
     const key = rowKey(change.table, change.pk);
@@ -57,7 +59,7 @@ export function foldChanges(changes: readonly LoggedChange[]): FoldedRow[] {
         firstChangeId: change.id,
         lastChangeId: change.id,
         schemaVersion: change.schemaVersion,
-        consistent: true,
+        consistent: !unclear.has(key),
       };
       all.push(row);
       byKey.set(key, row);
@@ -75,6 +77,9 @@ export function foldChanges(changes: readonly LoggedChange[]): FoldedRow[] {
         // Two rows swapped keys. Their histories can no longer be told apart.
         row.consistent = false;
         occupant.consistent = false;
+      }
+      if (!row.consistent) {
+        unclear.add(key);
       }
       row.currentPk = change.newPk;
       byKey.delete(key);

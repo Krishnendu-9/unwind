@@ -625,6 +625,23 @@ describe('when the log may have gaps', () => {
     });
     expect(outline(plan)).toEqual(['note unclear_history products 1']);
   });
+
+  it('does not forget that after two rows exchanged keys and one of them was deleted', () => {
+    const [first, second] = [shoe, { ...shoe, id: '2', name: '"Blue hat"' }];
+    const plan = planFor({
+      changes: [
+        change(1, 'products', first, { ...first, id: '2' }),
+        change(2, 'products', second, { ...second, id: '1' }),
+        // This is the shoe. It never was number 2 before the action.
+        change(3, 'products', { ...first, id: '2' }, null),
+      ],
+      rows: { products: [{ ...second, id: '1' }] },
+    });
+    expect(outline(plan)).toEqual([
+      'note unclear_history products 1',
+      'note unclear_history products 2',
+    ]);
+  });
 });
 
 describe('several changes to one row in the same action', () => {

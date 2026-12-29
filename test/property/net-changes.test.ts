@@ -79,6 +79,7 @@ const shown = (cells: object | null): unknown => cells && sorted(Object.entries(
 describe('what an action did to each row', () => {
   let undone = 0;
   let moved = 0;
+  let putBack = 0;
 
   it.concurrent.each(Array.from({ length: LANES }, (_, lane) => seed + lane))(
     'is the same in the planner and in the database (seed %i)',
@@ -129,6 +130,15 @@ describe('what an action did to each row', () => {
 
             // And so the database confirms every undo that the planner offers.
             const preview = await plan(pool, id);
+            // Whatever comes back has to be a row that was there before the action.
+            for (const item of preview.items) {
+              const write = item.kind === 'ask' ? item.write : item;
+              if (write?.kind === 'reinsert_row') {
+                expect(['1', '2', '3']).toContain(write.row['id']);
+                expect(write.row['guest']).toBe(`"guest ${write.row['id'] ?? ''}"`);
+                putBack += 1;
+              }
+            }
             const answers = Object.fromEntries(
               preview.groups
                 .filter(({ options }) => options.some(({ value }) => value === 'restore'))
@@ -158,5 +168,6 @@ describe('what an action did to each row', () => {
     console.log(`seed ${seed}: ${tried} histories, ${moved} with moved rows, ${undone} undone`);
     expect(moved).toBeGreaterThan(tried / 4);
     expect(undone).toBeGreaterThan(tried / 4);
+    expect(putBack).toBeGreaterThan(tried / 12);
   });
 });

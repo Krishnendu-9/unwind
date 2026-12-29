@@ -764,3 +764,8 @@ Each entry says what was chosen, what else was considered, and why.
 
 **Chosen:** `verify` reads the entries and hashes them in Node. **Alternative:** a function in the database that says whether all is well.
 **Why:** whoever changes the log could replace that function too. It takes longer: 11 to 17 seconds for 240,000 entries here.
+
+### 148. A key that became unclear stays unclear
+
+**Chosen:** once an action has mixed up two rows, nothing it does later under the key that one of them left is undone. **Alternative:** work out from the contents which row is which.
+**Why:** the planner took such a row for a new one. If it was then deleted, the undo put it back under a key that it never had before the action. Comparing contents fails when two rows look the same, and exchanged keys are rare. A random history in CI found this, because the database refused the undo. The test now also checks that every row that comes back was there before.

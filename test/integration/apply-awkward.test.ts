@@ -306,6 +306,27 @@ describe('when something gets in the way', () => {
     },
   );
 
+  it('never puts a row back under a key it only had after an exchange', async () => {
+    await pool.query(`
+      create table seat (id int primary key deferrable, guest text);
+      insert into seat values (1, 'a'), (2, 'b'), (3, 'c')`);
+    await track(pool, 'seat');
+    const mistake = await act(`
+      delete from seat where id = 3;
+      update seat set id = 3 - id where id in (1, 2);
+      delete from seat where id = 2`);
+    expect(outline(await plan(pool, mistake))).toEqual([
+      'reinsert_row seat {"id": 3}',
+      'note unclear_history seat {"id": 1}',
+      'note unclear_history seat {"id": 2}',
+    ]);
+    expect((await undo(mistake)).status).toBe('applied');
+    expect(await rowsOf('seat')).toEqual([
+      { id: 1, guest: 'b' },
+      { id: 3, guest: 'c' },
+    ]);
+  });
+
   it('does not offer to restore a key that PostgreSQL always chooses itself', async () => {
     const mistake = await act('delete from orders; update customers set id = default');
     const { groups } = await plan(pool, mistake);
