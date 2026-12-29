@@ -63,6 +63,10 @@ describe('the demo', () => {
     await undo.getByLabel('Access token').fill(await page.locator('code').innerText());
     await undo.getByRole('button', { name: 'Continue' }).click();
     await undo.getByRole('link', { name: 'Change the price of all shoes' }).click();
+    // Both orders can be recognised, not only counted.
+    const orders = undo.getByRole('row', { name: 'asha@example.test, Red shoe' });
+    await orders.first().waitFor();
+    expect(await orders.count()).toBe(2);
     await undo.getByLabel('Keep the later value').check();
     await undo.getByLabel('Change them to the value from before the mistake').check();
     await undo.getByRole('button', { name: 'Undo this…' }).click();

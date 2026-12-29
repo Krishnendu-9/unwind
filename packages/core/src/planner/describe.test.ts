@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { describePreview, describeResult, rowNames } from './describe.js';
+import type { Write } from './plan-types.js';
 import { planUndo } from './plan.js';
 import { change, later, pk, snapshot } from './test-support.js';
 
@@ -77,6 +78,34 @@ describe('describeResult', () => {
     }
     expect(describeResult({ status: 'failed', reason: 'no\u202espace', plan }).info).toEqual([
       'Reason: no space',
+    ]);
+  });
+});
+
+describe('describeResult after an undo', () => {
+  const written = (one: Write): string[] =>
+    describeResult({
+      status: 'applied',
+      undoActionId: 9,
+      runId: 1,
+      plan,
+      written: [{ id: 'w1', step: 0, ...one }],
+      kept: [],
+      sideEffects: [],
+      lateCopies: [],
+    }).done;
+  const cell = { table: 'public.products', pk: pk(1) };
+
+  it('says what was done, not what will be done', () => {
+    expect(
+      written({ kind: 'restore_value', ...cell, column: 'price', from: '99', to: '10' }),
+    ).toEqual(['1 product: price went back to the old value']);
+    const counter = { kind: 'reverse_delta', ...cell, column: 'stock', from: '50' } as const;
+    expect(written({ ...counter, delta: '-40', expectedAfter: '90' })).toEqual([
+      '1 product: stock had 40 added back (50 became 90), and later changes were kept',
+    ]);
+    expect(written({ ...counter, delta: '5', expectedAfter: '45' })).toEqual([
+      '1 product: stock had 5 taken off again (50 became 45), and later changes were kept',
     ]);
   });
 });

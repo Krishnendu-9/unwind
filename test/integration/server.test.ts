@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import type { PreviewView, ResultView } from '@unwind/core';
+import { readFile } from 'node:fs/promises';
+import { track, type PreviewView, type ResultView } from '@unwind/core';
 import { createServer, type ActionList } from '@unwind/server';
 import type pg from 'pg';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act as runSql, placeOrder } from '../support/actions.js';
 import { createTestDatabase, type TestDatabase } from '../support/database.js';
-import { createDemoShop } from '../support/demo.js';
+import { connectAs, createDemoShop } from '../support/demo.js';
 
 type Server = Awaited<ReturnType<typeof createServer>>;
 
@@ -196,7 +197,12 @@ describe('undo', () => {
       rows: [{ name: 'Red shoe', now: '99.00', undone: '10.00' }, { name: 'Blue shoe' }],
     });
     expect(view.questions).toMatchObject([
-      { id: 'q1', title: '1 order copied the wrong value into unit price' },
+      {
+        id: 'q1',
+        title: '1 order copied the wrong value into unit price',
+        // An order has no name of its own, so it is named after its customer and product.
+        rows: [{ key: 'id 1', name: 'asha@example.test, Red shoe' }],
+      },
     ]);
     expect(await prices()).toEqual([99, 99]);
 
@@ -205,8 +211,8 @@ describe('undo', () => {
     expect(body.result).toMatchObject({
       status: 'applied',
       done: [
-        '2 products: price goes back to the old value',
-        '1 order: unit price goes back to the old value',
+        '2 products: price went back to the old value',
+        '1 order: unit price went back to the old value',
       ],
       left: [],
     });
@@ -224,6 +230,38 @@ describe('undo', () => {
       status: 409,
       body: { result: { status: 'already_undone' } },
     });
+  });
+
+  it('names orders after a customer who is gone too', async () => {
+    await act('shop', 'Order', placeOrder(1, 2));
+    const id = await act('rahul', 'Delete', 'delete from customers where id = 1');
+    const rows = (await preview(id)).changes.flatMap((line) => line.rows.map(({ name }) => name));
+    expect(rows).toEqual(['asha@example.test', 'asha@example.test, Blue shoe']);
+  });
+
+  it('leaves out names from tables that the user may not read', async () => {
+    await pool.query(await readFile('demo/roles.sql', 'utf8'));
+    await pool.query(`
+      create table couriers (id int primary key, name text);
+      insert into couriers values (1, 'Hidden courier');
+      alter table orders add courier_id int default 1 references couriers (id)`);
+    await track(pool, 'orders');
+    const id = await wrongPrice();
+    const limited = connectAs(shop, 'unwind_web');
+    const other = await createServer(limited, { token, webRoot: 'packages/web' });
+    try {
+      const reply = await other.inject({
+        method: 'POST',
+        url: `/api/actions/${id}/plan`,
+        headers: { authorization: `Bearer ${token}` },
+      });
+      expect(reply.statusCode).toBe(200);
+      const [question] = reply.json<PreviewView>().questions;
+      expect(question?.rows[0]?.name).toBe('asha@example.test, Red shoe');
+    } finally {
+      await other.close();
+      await limited.end();
+    }
   });
 
   it('changes nothing and sends a new preview if something changed meanwhile', async () => {

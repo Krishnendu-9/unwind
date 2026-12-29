@@ -1,4 +1,5 @@
 export { apply, type Answers, type ApplyOptions, type ApplyResult } from './apply.js';
+export { describePlan } from './describe-plan.js';
 export { describeError } from './errors.js';
 export { doctor, renderDoctor, type DoctorReport, type Finding } from './doctor.js';
 export { forget, prune, type ForgetResult, type PruneResult } from './housekeeping.js';
@@ -19,9 +20,7 @@ export { plan } from './plan-action.js';
 export type { Approved } from './planner/approval.js';
 export { InvalidAnswersError } from './planner/conflicts.js';
 export {
-  describePreview,
   describeResult,
-  rowNames,
   type LineView,
   type PreviewView,
   type QuestionView,

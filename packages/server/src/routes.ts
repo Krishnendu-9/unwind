@@ -3,14 +3,13 @@ import {
   apply,
   approveRule,
   describeAction,
-  describePreview,
+  describePlan,
   describeResult,
   getAction,
   listActions,
   listRules,
   plan,
   rejectRule,
-  rowNames,
   type ActionSummary,
   type NewRule,
   type Plan,
@@ -161,8 +160,6 @@ function toLine(action: ActionSummary): ActionLine {
   return { id: actionId, label, actor, at, source, ...describeAction(action) };
 }
 
-/** Puts a plan into words. What an action changed never changes, so its names can be read later. */
-async function describe(pool: Pool, undo: Plan): Promise<PreviewView> {
-  const { rows } = await getAction(pool, undo.action.id);
-  return describePreview(undo, { names: rowNames(rows), maxRows: MAX_ROWS });
+function describe(pool: Pool, undo: Plan): Promise<PreviewView> {
+  return describePlan(pool, undo, { maxRows: MAX_ROWS });
 }

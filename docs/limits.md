@@ -65,7 +65,7 @@ What Unwind cannot see or does not support. This list grows as each part is buil
 - It has no HTTPS of its own. If other computers should reach it, put a server with HTTPS in front of it.
 - One answer counts for all rows of a question. To answer for single rows, use `unwind plan --save`.
 - It shows at most 200 rows for each line and says how many there are. `unwind plan --expand` shows all.
-- Names of rows are taken from common columns such as `name` or `email`. A row without one shows its key.
+- Names of rows are taken from common columns such as `name` or `email`. A row without one is named after the rows it points to, such as an order's customer and product. If they have no name either, it shows its key.
 - Some warnings use the database's own names for tables and columns, and may need a developer to explain them.
 - It can't track tables or manage rules. The command line does both, and the API manages rules.
 

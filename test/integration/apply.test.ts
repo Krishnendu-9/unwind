@@ -68,8 +68,8 @@ describe('apply', () => {
     expect(renderResult(result)).toMatchInlineSnapshot(`
       "Action 2 was undone. This undo is action 6.
 
-      ✅ 1 product: price goes back to the old value
-      ✅ 2 products: stock is corrected by the difference, and later changes are kept
+      ✅ 1 product: price went back to the old value
+      ✅ 2 products: stock was corrected by the difference, and later changes were kept
       ⚠️  Left as it was: 1 product: price was set again later by priya
       ⚠️  Left as it was: 2 orders copied the wrong value into unit price
       "

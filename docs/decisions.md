@@ -537,3 +537,10 @@ Each entry says what was chosen, what else was considered, and why.
 
 **Chosen:** `packages/ai` holds the question and the request, and only the command line uses it. The core describes tables and stores suggestions without knowing who makes them. **Alternative:** put it in the core.
 **Why:** nobody who undoes a mistake, runs the web page or uses the core as a library can ask a model by accident.
+
+## After the last phase
+
+### 103. Name a row after what it belongs to
+
+**Chosen:** a row without a name of its own, such as an order, is shown as its customer and product, found through the foreign keys. **Alternative:** a setting for each table, or only the key, as decision 81 left it.
+**Why:** trying the page as a new user showed that nobody can decide about "id 3". The database already knows what the order belongs to. Only the rows on the screen are looked up, and tables that the user may not read are left out.

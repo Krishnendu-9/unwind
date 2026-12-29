@@ -81,7 +81,7 @@ export function rowNames(
   return (table, pk) => names.get(rowKey(table, pk));
 }
 
-function nameIn(cells: Cells): string | undefined {
+export function nameIn(cells: Cells): string | undefined {
   for (const column of NAME_COLUMNS) {
     const value = cells[column];
     if (value?.startsWith('"')) {
@@ -184,7 +184,7 @@ export function describeResult(result: ApplyResult): ResultView {
         ...view,
         message: `Action ${id} was undone. This undo is action ${result.undoActionId}.`,
         undoActionId: result.undoActionId,
-        done: groupWrites(result.written).map(({ text }) => printable(text)),
+        done: groupWrites(result.written, DONE).map(({ text }) => printable(text)),
         left: describeLeft(result).map(printable),
         info: describeAftermath(result).map(printable),
       };
@@ -232,11 +232,23 @@ export function asksById({ items }: Pick<Plan, 'items'>): Map<string, AskItem> {
   );
 }
 
+/** The words that differ between what an undo will do and what it did. */
+interface Tense {
+  goes: string;
+  is: string;
+  are: string;
+  has: string;
+  becomes: string;
+}
+const PLANNED: Tense = { goes: 'goes', is: 'is', are: 'are', has: 'has', becomes: 'becomes' };
+const DONE: Tense = { goes: 'went', is: 'was', are: 'were', has: 'had', becomes: 'became' };
+
 export function groupWrites(
   writes: readonly WriteItem[],
+  tense = PLANNED,
 ): { text: string; items: readonly WriteItem[] }[] {
   return groupBy(writes, (item) => [item.kind, item.table, columnOf(item)]).map((items) => ({
-    text: describeWrites(items),
+    text: describeWrites(items, tense),
     items,
   }));
 }
@@ -270,7 +282,10 @@ export function describeNotes({ items }: Pick<Plan, 'items'>): string[] {
   });
 }
 
-function describeWrites(group: readonly WriteItem[]): string {
+function describeWrites(
+  group: readonly WriteItem[],
+  { goes, is, are, has, becomes }: Tense,
+): string {
   const [first] = group;
   if (!first) {
     return '';
@@ -278,16 +293,16 @@ function describeWrites(group: readonly WriteItem[]): string {
   const rows = count(group.length, first.table);
   switch (first.kind) {
     case 'restore_value':
-      return `${rows}: ${plain(first.column)} goes back to the old value`;
+      return `${rows}: ${plain(first.column)} ${goes} back to the old value`;
     case 'reverse_delta': {
       const column = plain(first.column);
       if (group.length > 1) {
-        return `${rows}: ${column} is corrected by the difference, and later changes are kept`;
+        return `${rows}: ${column} ${is} corrected by the difference, and later changes ${are} kept`;
       }
       const amount = isNegative(first.delta)
         ? `${first.delta.slice(1)} added back`
         : `${first.delta} taken off again`;
-      return `${rows}: ${column} has ${amount} (${first.from} becomes ${first.expectedAfter}), and later changes are kept`;
+      return `${rows}: ${column} ${has} ${amount} (${first.from} ${becomes} ${first.expectedAfter}), and later changes ${are} kept`;
     }
     case 'reinsert_row':
       return `${rows} put back`;
