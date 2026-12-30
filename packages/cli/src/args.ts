@@ -45,7 +45,8 @@ type CopyRule = Omit<Extract<NewRule, { kind: 'copy' }>, 'kind' | 'createdBy'>;
 /** Reads `orders.unit_price=products.price`, and optionally `via product_id` or `via a=b,c=d`. */
 export function parseCopy(args: readonly string[]): CopyRule {
   const [copy = '', word, columns, ...rest] = args;
-  const sides = /^((?:"(?:[^"]|"")*"|[^"=])+)=(.+)$/.exec(copy);
+  // A doubled quote inside a name reads as the end of one quoted part and the start of the next.
+  const sides = /^((?:"[^"]*"|[^"=])+)=(.+)$/.exec(copy);
   if (!sides || rest.length > 0 || (word !== undefined && (word !== 'via' || !columns))) {
     throw new UsageError('Write a copy rule like: orders.unit_price=products.price via product_id');
   }

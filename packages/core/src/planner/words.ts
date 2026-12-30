@@ -44,7 +44,7 @@ export function describeForeignCode(code: readonly ForeignCode[]): string {
 
 /** Turns a table or column name into words: `public.order_items` becomes "order items". */
 export function plain(name: string): string {
-  const last = /(?:"((?:[^"]|"")*)"|([^."]+))$/.exec(name);
+  const last = /^(?:(?:"(?:[^"]|"")*"|[^."]+)\.)*(?:"((?:[^"]|"")*)"|([^."]+))$/.exec(name);
   return (last?.[1]?.replaceAll('""', '"') ?? last?.[2] ?? name).replaceAll('_', ' ');
 }
 

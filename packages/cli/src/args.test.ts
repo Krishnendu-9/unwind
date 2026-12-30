@@ -54,6 +54,19 @@ describe('parseCopy', () => {
     expect(parseCopy([copy, 'via', 'product_id'])).toEqual({ ...base, via: ['product_id'] });
     expect(parseCopy([copy, 'via', 'a=b,c=d'])).toEqual({ ...base, join: { a: 'b', c: 'd' } });
   });
+  it('reads quoted names that hold special characters', () => {
+    expect(parseCopy(['"odd=table"."a""b"=products."c=d"'])).toEqual({
+      table: '"odd=table"',
+      column: 'a"b',
+      sourceTable: 'products',
+      sourceColumn: 'c=d',
+    });
+  });
+  it('refuses many quotes at once instead of trying every way to pair them', () => {
+    const began = performance.now();
+    expect(() => parseCopy(['"'.repeat(60)])).toThrow(UsageError);
+    expect(performance.now() - began).toBeLessThan(500);
+  });
   it.each([
     [['orders.unit_price']],
     [['a.b=c.d', 'product_id']],
