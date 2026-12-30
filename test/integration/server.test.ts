@@ -291,6 +291,14 @@ describe('large previews', () => {
     }
   }
 
+  /** How many previews are being worked on, which means here that they wait for the locked table. */
+  async function countLocked(): Promise<number> {
+    const { rows } = await pool.query(
+      "select from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'",
+    );
+    return rows.length;
+  }
+
   it('wait for each other, and nobody else has to wait for them', async () => {
     const id = await wrongPrice();
     let waiting: Promise<LightReply>[] = [];
@@ -307,10 +315,7 @@ describe('large previews', () => {
 
       expect((await call('GET', '/api/actions')).status).toBe(200);
       expect((await call('GET', '/api/rules')).status).toBe(200);
-      const { rows } = await pool.query(
-        "select from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'",
-      );
-      expect(rows.length).toBeLessThanOrEqual(2);
+      expect(await countLocked()).toBeLessThanOrEqual(2);
     });
     for (const reply of await Promise.all(waiting)) {
       expect(reply.statusCode).toBe(200);
@@ -326,6 +331,7 @@ describe('large previews', () => {
     await whileLocked(async () => {
       // Two that are being worked on, the visitor in the queue, and 19 others behind them.
       waiting = [previewOf(id), previewOf(id)];
+      await expect.poll(countLocked).toBe(2);
       const arrived = once(server.server, 'request');
       const left = fetch(`${address}/api/actions/${id}/plan`, {
         method: 'POST',
