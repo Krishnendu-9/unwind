@@ -1,32 +1,72 @@
 # Changelog
 
-## 0.1.0 (not released yet)
+What is new in each version of Unwind, with the newest version first.
 
-The first version with a number. It hasn't been used in production.
+## 0.1.0 (2026-12-30)
 
-### What it does
+The first release. Unwind undoes one past action in a PostgreSQL database and keeps everything that was
+done after it. It is tested on PostgreSQL 16, 17 and 18, and needs Node.js 20.19 or newer. It hasn't
+been used in production yet.
 
-- Records changes to the tables you choose, on PostgreSQL 16, 17 and 18, and undoes one action while
-  keeping later work.
-- Previews every undo, finds values that were copied from the mistake, and asks when it isn't sure.
-- Has a command line, a web page and an HTTP API with accounts and roles.
-- Seals the log, so that later changes to it can be noticed.
+### Undoing a mistake
 
-### Security and safety
+- **Recording:** Unwind records changes to the tables you choose, and who made them if the app says so.
+- **Preview:** you see what an undo would do before anything is written. If something that matters
+  changes after that, nothing is written and you get a new preview.
+- **Later work stays:** if somebody changed a value after the mistake, Unwind asks instead of
+  overwriting it.
+- **Copied values:** once a rule says which column is a copy, it finds values that came from the mistake,
+  such as a wrong price in an order.
+- **Counters:** a number that a rule marks as a counter, such as stock, is corrected by the difference.
+  Later sales still count.
+- **Refused attempts:** if the app reports them, the preview lists what was probably refused because of
+  the mistake, such as an order from a deleted customer.
+- **Undoing an undo:** an undo is recorded like any other action, and can be undone too.
 
-- Access tokens run out after 90 days unless you choose otherwise, and `unwind user renew` replaces one.
+### Ways to use it
+
+- **Command line:** `unwind` sets everything up, finds actions, previews them and undoes them.
+- **Web page and HTTP API:** each person has an account that may only look, also undo, or manage the
+  rules too.
+- **Demo:** a made-up game shop that starts with one Docker command.
+- **Suggested rules (optional):** an AI model can suggest which columns are copies or counters. A
+  suggestion does nothing until a person approves it, and AI never decides anything during an undo.
+
+### Safety
+
+- An undo gives way to the app's own work, so that PostgreSQL doesn't cancel that work to end a
+  deadlock. The limits name the rare exceptions.
+- Unwind reads every row it wrote again. If a value isn't what it should be, everything is rolled back.
+- The database checks every undo against its own log before it accepts it.
 - With `unwind serve --second-person-over <rows>`, a second person has to confirm a large undo.
-- Requests are limited for each account as well as for each address. One account gets one preview or
-  undo at a time.
-- Before someone signs in, errors say nothing about the database.
+- `unwind trust` shows code of the app that could misuse Unwind's rights. An undo doesn't run it until a
+  person has approved it.
+
+### Security and privacy
+
+- Access tokens run out after 90 days unless you choose otherwise. `unwind user renew` replaces one.
+- Requests are limited for each account and for each address.
+- `unwind seal` and `unwind verify` help you notice if somebody changes the log.
+- `unwind forget` erases one row's data from the log, and `unwind scrub` one column's values.
 
 ### Running it
 
-- `/healthz`, `/readyz` and `/metrics`, request numbers, and `unwind serve --log json`.
-- A preview stops when the person leaves or after 30 seconds. The server keeps running if PostgreSQL
-  ends a connection during a preview.
-- Small undos are faster when many tables are involved.
+- `/healthz` and `/readyz` say whether the server works, and `/metrics` has numbers for monitoring.
+- `unwind serve --log json` writes a log that other programs can read. Each request has a number.
+- `unwind doctor` looks for changes that wouldn't be recorded.
+
+### Known limits
+
+- Unwind only knows about changes that were made after you started to track a table.
+- It can't undo anything outside the database, such as an email or a payment.
+- It can miss copies that no rule describes.
+- Recording makes writing slower, most of all for statements that change many rows.
+
+[All limits](https://github.com/Krishnendu-9/unwind/blob/main/docs/limits.md) ·
+[How often it is right, and what it costs](https://github.com/Krishnendu-9/unwind/blob/main/docs/results.md) ·
+[Security](https://github.com/Krishnendu-9/unwind/blob/main/SECURITY.md)
 
 ### Updating from an earlier copy
 
-Run `npx unwind init`. Existing access tokens keep working and never run out until you renew them.
+Run `npx unwind init`. It keeps the log and the rules. Existing access tokens keep working, and don't run
+out until you renew them.
