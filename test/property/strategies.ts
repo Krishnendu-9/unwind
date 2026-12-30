@@ -1,7 +1,10 @@
 import { apply, plan } from '@unwind/core';
 import pg from 'pg';
 import type { Question, State } from './judge.js';
-import type { World } from './world.js';
+import type { Stage } from './stage.js';
+
+/** Any app that can play a history. */
+export type AnyStage = Pick<Stage<{ kind: string }>, 'db' | 'state' | 'tables'>;
 
 export interface Undone {
   state: State;
@@ -13,7 +16,7 @@ export type Strategy = (typeof STRATEGIES)[number];
 
 /** Undoes the mistake with Unwind, giving every question its default answer. */
 export async function undoWithUnwind(
-  world: World,
+  world: AnyStage,
   actionId: number,
 ): Promise<Undone & { warned: boolean }> {
   const preview = await plan(world.db.pool, actionId);
@@ -51,7 +54,7 @@ interface Change {
  * Rolled back afterwards, so that each strategy starts from the same data.
  */
 export async function undoWithBaseline(
-  world: World,
+  world: AnyStage,
   actionId: number,
   strategy: Exclude<Strategy, 'unwind'>,
 ): Promise<Undone> {
@@ -65,6 +68,10 @@ export async function undoWithBaseline(
        from unwind.change c where action_id = $1`,
       [actionId],
     );
+    // Puts parents back before children, so that the baselines don't fail for a trivial reason.
+    const order = world.tables.map(({ name }) => `public.${name}`);
+    const inWorkingOrder = (a: Change, b: Change): number =>
+      order.indexOf(a.table) - order.indexOf(b.table);
     const isLeftAlone = (change: Change): boolean =>
       strategy === 'row-conflict' && change.touched_later;
     const questions = changes.filter(isLeftAlone).map(rowOf);
@@ -88,22 +95,24 @@ export async function undoWithBaseline(
   }
 }
 
-function rowOf({ table, pk }: { table: string; pk: string }): { table: string; id: number } {
-  return { table: table.replace('public.', ''), id: (JSON.parse(pk) as { id: number }).id };
-}
-
-/** Puts parents back before children, so that the baselines don't fail for a trivial reason. */
-function inWorkingOrder(a: Change, b: Change): number {
-  const rank = ({ table }: Change): number => (table === 'public.orders' ? 1 : 0);
-  return rank(a) - rank(b);
+function rowOf({ table, pk }: { table: string; pk: string }): { table: string; id: string } {
+  const key = JSON.parse(pk) as Record<string, number>;
+  const values = Object.keys(key)
+    .sort()
+    .map((name) => key[name]);
+  return { table: table.replace('public.', ''), id: values.join('/') };
 }
 
 /** Table names come from the catalog, already quoted. Column names are quoted here. */
-function reversal({ table, op, changed_cols: columns }: Change): string {
+function reversal({ table, pk, op, changed_cols: columns }: Change): string {
+  const sameRow = Object.keys(JSON.parse(pk) as object)
+    .map(pg.escapeIdentifier)
+    .map((name) => `t.${name} = k.${name}`)
+    .join(' and ');
   const wanted = `jsonb_populate_record(null::${table}, $1::jsonb) k, jsonb_populate_record(null::${table}, $2::jsonb) old`;
   switch (op) {
     case 'I':
-      return `delete from ${table} t using ${wanted} where t.id = k.id`;
+      return `delete from ${table} t using ${wanted} where ${sameRow}`;
     case 'D':
       return `insert into ${table} overriding system value select old.* from ${wanted}`;
     case 'U': {
@@ -111,7 +120,7 @@ function reversal({ table, op, changed_cols: columns }: Change): string {
         const column = pg.escapeIdentifier(name);
         return `${column} = old.${column}`;
       });
-      return `update ${table} t set ${sets.join(', ')} from ${wanted} where t.id = k.id`;
+      return `update ${table} t set ${sets.join(', ')} from ${wanted} where ${sameRow}`;
     }
   }
 }

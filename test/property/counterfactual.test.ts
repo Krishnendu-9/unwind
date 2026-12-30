@@ -4,6 +4,7 @@ import { Laboratory, type Verdict } from './evaluate.js';
 import { EMAILS, history, type History, type Operation } from './history.js';
 import type { Judgement } from './judge.js';
 import { Tally } from './tally.js';
+import { World } from './world.js';
 
 /**
  * Each history runs twice: once with the mistake, which is then undone, and once without it. After
@@ -21,7 +22,7 @@ describe('random histories', () => {
   it.concurrent.each(Array.from({ length: LANES }, (_, lane) => seed + lane))(
     'leave no hidden error if later actions had the same outcome (seed %i)',
     async (laneSeed) => {
-      const laboratory = await Laboratory.create();
+      const laboratory = await Laboratory.create(() => World.create());
       try {
         await fc.assert(
           fc.asyncProperty(history, async (one) => {
@@ -57,10 +58,10 @@ describe('histories with a known answer', () => {
   const order: Operation = { kind: 'placeOrder', email: ASHA, product: 1, quantity: 1 };
   const double: Operation = { kind: 'bulkSetPrice', category: 'shoes', factor: '2' };
   const halve: Operation = { kind: 'bulkSetPrice', category: 'shoes', factor: '0.5' };
-  let laboratory: Laboratory;
+  let laboratory: Laboratory<Operation, History>;
 
   beforeAll(async () => {
-    laboratory = await Laboratory.create();
+    laboratory = await Laboratory.create(() => World.create());
   });
 
   afterAll(async () => {

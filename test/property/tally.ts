@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { Verdict } from './evaluate.js';
-import type { History, Operation } from './history.js';
+import type { Script } from './stage.js';
 import { STRATEGIES, type Strategy } from './strategies.js';
 
 interface Totals {
@@ -27,18 +27,20 @@ const none = (): Totals => ({
 export class Tally {
   tried = 0;
   noMistake = 0;
-  readonly byMistake = new Map<Operation['kind'], Record<Outcome, number>>();
+  readonly byMistake = new Map<string, Record<Outcome, number>>();
   /** Previews that said something was refused later, and those of them that hid an error. */
   readonly warned = {
     same: { all: 0, withHidden: 0 },
     diverged: { all: 0, withHidden: 0 },
   };
+  /** Where Unwind hid errors although later actions had the same outcome, and after which mistakes. */
+  readonly hiddenIn = new Map<string, Map<string, number>>();
   readonly #distinct = new Set<string>();
   readonly #totals = Object.fromEntries(
     STRATEGIES.map((strategy) => [strategy, { same: none(), diverged: none() }]),
   ) as Record<Strategy, Record<Outcome, Totals>>;
 
-  add(history: History, verdict: Verdict): void {
+  add(history: Script<{ kind: string }>, verdict: Verdict): void {
     this.tried += 1;
     if (verdict.outcome === 'no_mistake') {
       this.noMistake += 1;
@@ -55,6 +57,13 @@ export class Tally {
       const counts = this.byMistake.get(kind) ?? { same: 0, diverged: 0 };
       counts[outcome] += 1;
       this.byMistake.set(kind, counts);
+    }
+    if (outcome === 'same' && kind) {
+      const columns = judgements.unwind.hidden.map((wrong) => wrong.replace(/ \S+ /, '.'));
+      for (const column of new Set(columns)) {
+        const after = this.hiddenIn.get(column) ?? new Map<string, number>();
+        this.hiddenIn.set(column, after.set(kind, (after.get(kind) ?? 0) + 1));
+      }
     }
     for (const strategy of STRATEGIES) {
       const { hidden, asked, questions, unneeded } = judgements[strategy];

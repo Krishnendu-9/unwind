@@ -1,10 +1,11 @@
-/** Every value in the shop, by `cell(table, id, column)`. */
+/** Every value in the app's tables, by `cell(table, id, column)`. */
 export type State = ReadonlyMap<string, string>;
 
 /** Something a tool asked a person about: one value, or a whole row if there is no column. */
 export interface Question {
   table: string;
-  id: number;
+  /** The values of the primary key, with a slash between them. */
+  id: string;
   column?: string;
 }
 
@@ -18,7 +19,7 @@ export interface Judgement {
   unneeded: number;
 }
 
-export function cell(table: string, id: number, column: string): string {
+export function cell(table: string, id: string, column: string): string {
   return `${table} ${id} ${column}`;
 }
 

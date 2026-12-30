@@ -1,7 +1,6 @@
-import type { History } from './history.js';
 import { judge, type Judgement } from './judge.js';
 import { STRATEGIES, undoWithBaseline, undoWithUnwind, type Strategy } from './strategies.js';
-import { World } from './world.js';
+import type { Script, Stage } from './stage.js';
 
 export type Verdict =
   /** The operation chosen as the mistake was refused or changed nothing, so nothing can be undone. */
@@ -18,17 +17,19 @@ export type Verdict =
     };
 
 /** Two databases: one where the mistake happens and is undone, and one where it never happens. */
-export class Laboratory {
-  readonly #real: World;
-  readonly #ideal: World;
+export class Laboratory<Operation extends { kind: string }, History extends Script<Operation>> {
+  readonly #real: Stage<Operation, History>;
+  readonly #ideal: Stage<Operation, History>;
 
-  private constructor(real: World, ideal: World) {
+  private constructor(real: Stage<Operation, History>, ideal: Stage<Operation, History>) {
     this.#real = real;
     this.#ideal = ideal;
   }
 
-  static async create(): Promise<Laboratory> {
-    return new Laboratory(await World.create(), await World.create());
+  static async create<Operation extends { kind: string }, History extends Script<Operation>>(
+    build: () => Promise<Stage<Operation, History>>,
+  ): Promise<Laboratory<Operation, History>> {
+    return new Laboratory(await build(), await build());
   }
 
   async close(): Promise<void> {

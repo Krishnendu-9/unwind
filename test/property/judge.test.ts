@@ -14,13 +14,13 @@ describe('judge', () => {
   it('calls a wrong value hidden unless there was a question about that very value', () => {
     const undone = new Map([...ideal, ['products 1 price', '20.00']]);
     expect(judge(undone, ideal, []).hidden).toEqual(['products 1 price']);
-    expect(judge(undone, ideal, [{ table: 'products', id: 1, column: 'stock' }])).toEqual({
+    expect(judge(undone, ideal, [{ table: 'products', id: '1', column: 'stock' }])).toEqual({
       hidden: ['products 1 price'],
       asked: [],
       questions: 1,
       unneeded: 1,
     });
-    expect(judge(undone, ideal, [{ table: 'products', id: 1, column: 'price' }])).toEqual({
+    expect(judge(undone, ideal, [{ table: 'products', id: '1', column: 'price' }])).toEqual({
       hidden: [],
       asked: ['products 1 price'],
       questions: 1,
@@ -35,7 +35,7 @@ describe('judge', () => {
 
   it('does not mix up row 1 and row 11', () => {
     const undone = new Map([...ideal, ['products 11 price', '3.00']]);
-    expect(judge(undone, ideal, [{ table: 'products', id: 1 }])).toMatchObject({
+    expect(judge(undone, ideal, [{ table: 'products', id: '1' }])).toMatchObject({
       hidden: ['products 11 price'],
       unneeded: 1,
     });

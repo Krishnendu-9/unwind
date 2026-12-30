@@ -1,6 +1,6 @@
 # Results
 
-Everything here was measured on real PostgreSQL 16, with the made-up demo shop. The numbers in the
+Everything here was measured on real PostgreSQL 16, with made-up data. The numbers in the
 tables are written by the program that measures them. To repeat the run, use `npm run measure`.
 
 ## Does an undo give the data you would have had without the mistake?
@@ -99,6 +99,76 @@ The made-up shop reports each refusal. The preview then warns if one involves th
   test shows this.
 - **Columns under an ignore rule**, such as `updated_at`, aren't compared.
 
+## Does it work in a larger database?
+
+The shop has three tables, and its rules were right. So we made up a second app: a wholesale company
+with 18 tables. It has keys of two columns, tables that point to themselves, prices of their own for
+some customers, totals that are calculated, and people who count a shelf and type in the number. The
+experiment is the same. Every history is played with three sets of rules:
+
+- **Right rules**: four counters and five copies, as a careful person would add them.
+- **No rules**: nobody took the time. Only `updated_at` is ignored.
+- **Wrong rules**: a price taken for a counter, and price and cost mixed up in three copies.
+
+<!-- company:start -->
+
+Random histories: 2,000, from seed 20261230. The mistake changed something in
+1,452 of them. In 1,279 of these, every later action had the same outcome with and
+without the mistake. The table is about those. In the other 173, Unwind with right rules had a
+hidden error in 165.
+
+|                     | With a hidden error | Right without a question | Questions | Not needed  |
+| ------------------- | ------------------- | ------------------------ | --------- | ----------- |
+| Unwind, right rules | 18 (1.4%)           | 1,047 (81.9%)            | 359       | 138 (38.4%) |
+| Unwind, no rules    | 135 (10.6%)         | 891 (69.7%)              | 352       | 94 (26.7%)  |
+| Unwind, wrong rules | 174 (13.6%)         | 1,035 (80.9%)            | 279       | 252 (90.3%) |
+| Row conflict        | 135 (10.6%)         | 792 (61.9%)              | 486       | 114 (23.5%) |
+| Naive               | 308 (24.1%)         | 951 (74.4%)              | 40        | 22 (55.0%)  |
+
+What was missed with the right rules:
+
+| Wrong value                    | Histories | After these mistakes                           |
+| ------------------------------ | --------- | ---------------------------------------------- |
+| `stock_levels.on_hand`         | 7         | `moveStock` 4, `shipOrder` 2, `receiveGoods` 1 |
+| `sales_order_lines.unit_price` | 5         | `setListPrice` 5                               |
+| `sales_orders.region_id`       | 4         | `moveCustomer` 4                               |
+| `sales_orders.tax_rate`        | 4         | `moveCustomer` 4                               |
+| `customers.account_manager_id` | 2         | `staffLeaves` 2                                |
+
+And without rules:
+
+| Wrong value                      | Histories | After these mistakes                               |
+| -------------------------------- | --------- | -------------------------------------------------- |
+| `sales_order_lines.unit_price`   | 84        | `bulkSetPrice` 51, `setPrice` 28, `setListPrice` 5 |
+| `sales_order_lines.unit_cost`    | 21        | `setCost` 21                                       |
+| `sales_orders.payment_days`      | 13        | `setPaymentDays` 13                                |
+| `sales_orders.tax_rate`          | 12        | `setTaxRate` 8, `moveCustomer` 4                   |
+| `sales_orders.region_id`         | 4         | `moveCustomer` 4                                   |
+| `purchase_order_lines.unit_cost` | 3         | `setCost` 3                                        |
+| `customers.account_manager_id`   | 2         | `staffLeaves` 2                                    |
+
+<!-- company:end -->
+
+**What this shows:**
+
+- **It isn't perfect with good rules either.** We played the 18 histories with a hidden error again, and
+  each has one of four causes:
+  - In 7, someone counted a shelf and typed in the number while it was wrong. The rule says that the
+    column is only counted up and down. The preview warns about exactly that, but doesn't know that
+    it happened.
+  - In 5, the wrong price was on a customer's own price list. An order line doesn't say which list it
+    used, so no rule can follow it.
+  - In 4, a customer had been moved to another region, and their next order copied the region and its
+    tax rate. We had overlooked the rule for the region. For the tax rate, no rule is possible.
+  - In 2, the person who looks after new customers had been deleted, so a new customer got the next one.
+- **Without rules, it hides as many errors as a tool that only skips rows that were touched later.** Both
+  missed something in 135 histories. The rules are what finds copied values.
+- **Wrong rules are worse than none.** They hid more errors, and nine out of ten of the questions weren't
+  needed.
+- **If the mistake decided whether something else succeeded, an undo rarely gives the right result.** That
+  is the same as in the shop.
+- We made up this company too. A real one can have other gaps.
+
 ## What does it cost?
 
 **How it was measured.** Two databases hold the same shop with 10,000 products. Unwind tracks one of
@@ -120,23 +190,23 @@ Measured on PostgreSQL 16.16 with its default settings, in Docker with 4 process
 
 | Work           | At the same time | Per second, off     | Per second, on      | Change | Typical time    | Slowest 1%       |
 | -------------- | ---------------- | ------------------- | ------------------- | ------ | --------------- | ---------------- |
-| Sell one item  | 1                | 659 (499–759)       | 415 (354–505)       | −37%   | 1.4 ms → 2.1 ms | 3.8 ms → 5.2 ms  |
-| Sell one item  | 8                | 2,771 (1,968–2,898) | 1,527 (1,365–1,943) | −45%   | 2.8 ms → 4.5 ms | 7.1 ms → 12.9 ms |
-| Place an order | 1                | 596 (541–614)       | 375 (351–401)       | −37%   | 1.6 ms → 2.5 ms | 3.4 ms → 5.5 ms  |
-| Place an order | 8                | 2,552 (2,239–2,681) | 1,215 (902–1,350)   | −52%   | 2.8 ms → 6.0 ms | 7.4 ms → 17.2 ms |
+| Sell one item  | 1                | 688 (654–722)       | 474 (455–519)       | −31%   | 1.3 ms → 1.8 ms | 3.8 ms → 5.1 ms  |
+| Sell one item  | 8                | 3,119 (2,993–3,145) | 2,090 (1,950–2,614) | −33%   | 2.3 ms → 3.3 ms | 5.3 ms → 9.7 ms  |
+| Place an order | 1                | 577 (551–598)       | 382 (357–394)       | −34%   | 1.6 ms → 2.3 ms | 4.2 ms → 6.1 ms  |
+| Place an order | 8                | 2,293 (1,643–3,466) | 1,292 (1,131–1,895) | −44%   | 2.7 ms → 5.2 ms | 9.9 ms → 15.2 ms |
 
 ### One statement that changes 10,000 rows
 
 | Tracking off | Tracking on | Change | Extra time for each row |
 | ------------ | ----------- | ------ | ----------------------- |
-| 93.1 ms      | 1.7 s       | 18×    | 162 µs                  |
+| 63.6 ms      | 1.1 s       | 17×    | 100 µs                  |
 
 ### Size of the log
 
 | Changes                     | For each changed row | For a million changed rows |
 | --------------------------- | -------------------- | -------------------------- |
 | One row in each transaction | 932 bytes            | 932 MB                     |
-| Many rows in one statement  | 655 bytes            | 655 MB                     |
+| Many rows in one statement  | 669 bytes            | 669 MB                     |
 
 Measured with 100,000 rows each, and calculated for a million.
 
@@ -144,31 +214,31 @@ Measured with 100,000 rows each, and calculated for a million.
 
 | Products | Orders that copied it | Read the log | Decide  | Undo everything | Longest wait for a sale |
 | -------- | --------------------- | ------------ | ------- | --------------- | ----------------------- |
-| 100      | 200                   | 87.6 ms      | 4.0 ms  | 447 ms          | 206 ms                  |
-| 1,000    | 2,000                 | 638 ms       | 51.7 ms | 3.4 s           | 2.0 s                   |
-| 10,000   | 20,000                | 2.9 s        | 398 ms  | 22.6 s          | 13.2 s                  |
+| 100      | 200                   | 75.3 ms      | 4.6 ms  | 315 ms          | 176 ms                  |
+| 1,000    | 2,000                 | 449 ms       | 27.7 ms | 2.3 s           | 1.3 s                   |
+| 10,000   | 20,000                | 2.4 s        | 325 ms  | 17.8 s          | 10.1 s                  |
 
-The log held 338,165 other entries before this.
+The log held 353,226 other entries before this.
 
 <!-- cost:end -->
 
 ### What this means
 
-- **Small transactions get slower, but stay quick.** Each took 0.7 to 3.2 ms longer here. The server
-  handled 37% to 52% fewer of them. A full run just before this one gave 46% to 56%, and an
-  earlier one 17% to 45%, so take these as rough sizes.
+- **Small transactions get slower, but stay quick.** Each took 0.5 to 2.5 ms longer here. The server
+  handled 31% to 44% fewer of them. Earlier full runs gave 37% to 52%, 46% to 56% and 17% to 45%,
+  although recording works the same, so take these as rough sizes.
 - **Large changes pay the most.** Tracking adds 0.1 to 0.2 milliseconds for each changed row.
   A nightly job that rewrites a whole table becomes many times slower.
 - **The log grows by roughly 1 GB for a million changes to this shop's products.** Each entry holds the
   whole row before and after, so wide rows need more. `unwind prune` deletes old entries.
 - **A preview of a very large mistake takes seconds**, and changes nothing meanwhile.
-- **While an undo writes, other changes to the same rows wait.** For 30,000 rows that was about 13
+- **While an undo writes, other changes to the same rows wait.** For 30,000 rows that was about 10
   seconds. Rows that aren't part of the undo aren't locked.
 - **The security checks made undoing slower.** The database now compares every undo with its own log
-  before it accepts it. We ran the version from before these checks once on the same morning. It undid
-  300 rows in 220 ms, 3,000 rows in 1.8 seconds and 30,000 rows in 17.0 seconds. So a small undo now
-  takes about twice as long, and a very large one about a third longer. For tracking, we saw no clear
-  difference.
+  before it accepts it. We ran the version from before these checks once, side by side. An undo of 300 rows
+  then took about twice as long with them, and one of 30,000 rows about a third longer. Since then, they
+  ask about foreign code once for all tables, and the times above are 21% to 32% shorter than before
+  that. We didn't run the oldest version again. For tracking, we saw no clear difference.
 - **The computer was also doing other work.** Compare off with on, rather than reading the numbers as
   what your server will do. Rows here are small, and the tables fit in memory.
 

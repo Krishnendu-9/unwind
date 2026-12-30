@@ -18,6 +18,51 @@ function table(header: readonly string[], rows: readonly (readonly string[])[]):
   return [line(header), line(header.map(() => '---')), ...rows.map(line)].join('\n');
 }
 
+/** Compares runs that only differ in the rules. Later actions had the same outcome in all of them. */
+export function summary(runs: readonly (readonly [rules: string, tally: Tally])[]): string {
+  const row = (title: string, tally: Tally, strategy: Strategy): readonly string[] => {
+    const t = tally.totals(strategy, 'same');
+    return [
+      title,
+      share(t.withHidden, t.histories),
+      share(t.rightWithoutAsking, t.histories),
+      number(t.questions),
+      share(t.unneeded, t.questions),
+    ];
+  };
+  return table(
+    ['', 'With a hidden error', 'Right without a question', 'Questions', 'Not needed'],
+    [
+      ...runs.map(([rules, tally]) => row(`Unwind, ${rules}`, tally, 'unwind')),
+      // These don't know any rules, so every run gives the same.
+      ...runs
+        .slice(0, 1)
+        .flatMap(([, tally]) =>
+          (['row-conflict', 'naive'] as const).map((s) => row(NAMES[s], tally, s)),
+        ),
+    ],
+  );
+}
+
+/** Which values were wrong without a question, and after which mistakes. */
+export function missed(tally: Tally): string {
+  const total = (after: ReadonlyMap<string, number>): number =>
+    [...after.values()].reduce((sum, n) => sum + n, 0);
+  return table(
+    ['Wrong value', 'Histories', 'After these mistakes'],
+    [...tally.hiddenIn]
+      .sort(([, a], [, b]) => total(b) - total(a))
+      .map(([column, after]) => [
+        `\`${column}\``,
+        number(total(after)),
+        [...after]
+          .sort(([, a], [, b]) => b - a)
+          .map(([kind, n]) => `\`${kind}\` ${n}`)
+          .join(', '),
+      ]),
+  );
+}
+
 function comparison(tally: Tally, outcome: 'same' | 'diverged'): string {
   const row = (
     title: string,
@@ -85,4 +130,11 @@ ${table(
     .map(([kind, counts]) => [`\`${kind}\``, number(counts.same), number(counts.diverged)]),
 )}
 `;
+}
+
+/** A measurement takes long. This shows that it is still working. */
+export function progress(name: string, done: number, all: number): void {
+  if (done % 250 === 0) {
+    process.stdout.write(`${new Date().toISOString()} ${name}: ${done} of ${all}\n`);
+  }
 }
