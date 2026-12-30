@@ -31,7 +31,21 @@ updates:
       actions:
         patterns: ['*']
 
+  # The images and actions are pinned by hash. These suggest the new hashes.
   - package-ecosystem: docker
     directory: /
     schedule:
       interval: monthly
+
+  # test/support/postgres.ts has the same images, and a test says so if it is forgotten.
+  - package-ecosystem: docker-compose
+    directories: [/, /demo]
+    schedule:
+      interval: monthly
+    groups:
+      postgres:
+        patterns: ['*']
+    ignore:
+      # Unwind is tried on all three versions, and the demo stays on the oldest.
+      - dependency-name: postgres
+        update-types: ['version-update:semver-major']

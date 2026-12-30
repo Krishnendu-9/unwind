@@ -47,11 +47,15 @@ In 6,511 of the days, the mistake had changed something.
 
 - **When later actions had the same outcome either way** (5,939 days), Unwind left no wrong value
   without asking about it. Putting every old value back left hidden errors in 33.7% of these days, and
-  skipping every row that was touched later in 5.1%.
+  skipping every row that was touched later in 5.1%. This shop has three tables, somebody had already
+  given Unwind the right rules, and nobody typed in a total by hand.
+- **In a made-up company with 18 tables**, it did miss some. With good rules it left a hidden error in
+  1.4% of 1,279 such histories, without rules in 10.6%, and with wrong rules in 13.6%. Putting every old
+  value back left one in 24.1%.
 - **When the mistake decided whether a later action succeeded** (572 days), 84.3% had a hidden error.
   If a customer was deleted by mistake and their order was refused, no undo can bring that order back.
-- **Recording has a price.** Small transactions took 0.7 to 3.2 ms longer, and a statement that changes
-  10,000 rows took 18 times as long.
+- **Recording has a price.** Small transactions took 0.5 to 2.5 ms longer, and a statement that changes
+  10,000 rows took 17 times as long.
 
 [Results](docs/results.md) has all numbers, how they were measured and what they don't show.
 
@@ -142,6 +146,10 @@ A `viewer` sees actions and previews, an `operator` can also undo, and an `admin
 rules. Everything that someone undoes is logged under the name of their account.
 `npx unwind user remove asha` ends it at once.
 
+A token runs out after 90 days. `npx unwind user renew asha` gives a new one, and `--days` chooses another
+number. With `npx unwind serve --second-person-over 1000`, an undo of more than 1,000 rows waits until
+somebody else has seen the same preview and confirmed it.
+
 Then open http://127.0.0.1:4680. Only your own computer can reach it. Read
 [the limits](docs/limits.md#the-web-page) before you use `--host` to let others in.
 After 10 wrong tokens within a minute, an address has to wait. If a server with HTTPS passes the
@@ -222,6 +230,9 @@ this can't show.
 - [Results](docs/results.md): how often it is right, and what it costs
 - [Security](SECURITY.md): who could attack it, what stops them, and the tests that try
 - [Decisions](docs/decisions.md): what was chosen, and why
+- [Changes](CHANGELOG.md): what is new in each version
+- [SQL functions](packages/core/sql/README.md): where the current version of each one is
+- [Watching people use it](docs/user-test.md): the plan. Nobody has been watched yet
 
 ## Development
 
@@ -238,7 +249,8 @@ npm test
 
 Random histories check that an undo gives the same data as if the mistake had never happened. See
 [docs/results.md](docs/results.md) for how often it does, when it doesn't, and what tracking costs.
-`npm run measure` and `npm run bench` repeat the measurements.
+`npm run measure` and `npm run bench` repeat the measurements. `npm run coverage` runs the tests and
+shows which code they reach.
 
 On Windows, if every test file fails with `Cannot read properties of undefined (reading 'config')`,
 the working directory was passed with a lowercase drive letter (`e:\`). Vitest then loads itself

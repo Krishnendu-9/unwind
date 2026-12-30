@@ -1,6 +1,6 @@
 {
   "name": "@unwind/demo",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -14,7 +14,7 @@
     "build": "tsc -p tsconfig.build.json"
   },
   "dependencies": {
-    "@unwind/core": "0.0.0",
+    "@unwind/core": "0.1.0",
     "fastify": "^5.12.10",
     "pg": "^8.23.1"
   }

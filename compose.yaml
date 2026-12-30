@@ -15,7 +15,7 @@ x-check: &check
 
 services:
   postgres:
-    image: postgres:16
+    image: postgres:16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
     environment:
       POSTGRES_DB: shop
       POSTGRES_PASSWORD: demo_only
@@ -75,5 +75,5 @@ services:
           'CMD',
           'node',
           '-e',
-          "fetch('http://127.0.0.1:4680').then((r) => process.exit(r.ok ? 0 : 1))",
+          "fetch('http://127.0.0.1:4680/readyz').then((r) => process.exit(r.ok ? 0 : 1))",
         ]

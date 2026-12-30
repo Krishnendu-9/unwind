@@ -22,8 +22,8 @@ jobs:
       matrix:
         node: ['20', '24']
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
           cache: npm
@@ -38,8 +38,17 @@ jobs:
       - run: |
           PGHOST=localhost npx unwind serve &
           curl -sS --fail --retry 30 --retry-delay 1 --retry-connrefused http://127.0.0.1:4680/ | grep 'id="root"'
+          curl -sS --fail http://127.0.0.1:4680/healthz
       # Testcontainers uses the Docker engine that is already on the runner.
-      - run: npm test
+      - if: matrix.node != '24'
+        run: npm test
+      - if: matrix.node == '24'
+        run: npm run coverage
+      - if: matrix.node == '24'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage
+          path: coverage
 
   # The job above uses PostgreSQL 16. These are the tests that talk to a database.
   postgres:
@@ -53,8 +62,8 @@ jobs:
     env:
       POSTGRES_VERSION: ${{ matrix.postgres }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           cache: npm
@@ -69,10 +78,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The same command as in the README.
       - run: docker compose up --build --wait
       - run: curl -sS --fail http://localhost:4680/ | grep 'id="root"'
+      - run: curl -sS --fail http://localhost:4680/readyz
       - run: curl -sS --fail http://localhost:4681/ | grep 'GTA VI'
       - if: failure()
         run: docker compose logs

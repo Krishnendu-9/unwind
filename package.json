@@ -1,6 +1,6 @@
 {
   "name": "unwind",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -27,6 +27,7 @@
     "test:web": "vitest run --project web",
     "test:property": "vitest run --project property",
     "test:concurrency": "vitest run --project concurrency",
+    "coverage": "npm test -- --coverage",
     "measure": "vitest run --project measure",
     "bench": "vitest run --project bench",
     "links": "vitest run --project links",
@@ -38,6 +39,7 @@
     "@testcontainers/postgresql": "^11.14.0",
     "@types/node": "^20.19.43",
     "@types/pg": "^8.23.1",
+    "@vitest/coverage-v8": "^4.1.12",
     "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-react-hooks": "^7.1.1",

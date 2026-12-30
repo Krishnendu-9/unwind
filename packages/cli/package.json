@@ -1,6 +1,6 @@
 {
   "name": "@unwind/cli",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -15,9 +15,9 @@
     "build": "tsc -p tsconfig.build.json"
   },
   "dependencies": {
-    "@unwind/ai": "0.0.0",
-    "@unwind/core": "0.0.0",
-    "@unwind/server": "0.0.0",
+    "@unwind/ai": "0.1.0",
+    "@unwind/core": "0.1.0",
+    "@unwind/server": "0.1.0",
     "pg": "^8.23.1"
   }
 }
