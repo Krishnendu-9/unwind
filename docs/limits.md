@@ -138,7 +138,7 @@ What Unwind cannot see or does not support. This list grows as each part is buil
 
 - An app that read a wrong value before the undo can still save it afterwards. Preview the same action again to list such copies.
 - App triggers run. If one changes a value that the undo wrote, the undo stops and changes nothing. If one changes other tracked rows, the undo reports it.
-- The rows involved are locked until the undo finishes, so the app may have to wait. For a large undo that can be several seconds. [Results](results.md#what-does-it-cost) shows how long.
+- The rows involved are locked until the undo finishes, so the app may have to wait. For a very large undo that can be more than ten seconds. [Results](results.md#what-does-it-cost) shows how long.
 - If the rows stay busy for 5 seconds, the undo gives up without changing anything. The time can be changed.
 - New orders that copied the wrong price after the preview don't stop the undo, but they aren't corrected either. The result lists them, and they need checking by hand.
 - If three or more transactions wait for each other in a circle, PostgreSQL could still cancel the app's work instead of the undo. We expect this to be very rare.

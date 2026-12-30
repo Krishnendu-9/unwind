@@ -2,13 +2,14 @@
 
 Undo one past action in a PostgreSQL database, and keep everything that was done after it.
 
-At 10:00, Rahul makes every shoe ten times as expensive by mistake. At 11:00, Priya sets one of those
-prices by hand. By noon, customers have ordered at the wrong price. At 15:00, somebody notices.
+At 10:00, a shop's manager makes every game ten times as expensive by mistake. At 11:00, an assistant
+sets one of those prices by hand. By noon, customers have ordered at the wrong price. At 15:00, somebody
+notices.
 
-A backup from the morning would also remove the orders and Priya's work. Unwind restores what it safely
-can, looks for places where the mistake **spread**, and asks a person when it isn't sure:
+A backup from the morning would also remove the orders and the assistant's work. Unwind restores what it
+safely can, looks for places where the mistake **spread**, and asks a person when it isn't sure:
 
-![The preview of an undo. Three prices go back, stock changes by customers stay, and there are two questions: whether to keep the price that Priya set later, and what to do with three orders that copied a wrong price.](docs/images/preview.png)
+![A recording of the demo. A manager makes all games ten times as expensive by mistake, an assistant corrects one price, and two customers order at the wrong price. Unwind shows a preview, asks two questions and undoes only the mistake. The prices are right again, and the assistant's price and the orders are still there.](docs/images/demo.gif)
 
 - **Copied values:** it finds the orders that copied a wrong price, and asks about them in one question.
 - **Counters:** stock is corrected by the difference, so later sales still count.
@@ -49,8 +50,8 @@ In 6,511 of the days, the mistake had changed something.
   skipping every row that was touched later in 5.1%.
 - **When the mistake decided whether a later action succeeded** (572 days), 84.3% had a hidden error.
   If a customer was deleted by mistake and their order was refused, no undo can bring that order back.
-- **Recording has a price.** Small transactions took 0.4 to 1.7 ms longer, and a statement that changes
-  10,000 rows took 17 times as long.
+- **Recording has a price.** Small transactions took 0.7 to 3.2 ms longer, and a statement that changes
+  10,000 rows took 18 times as long.
 
 [Results](docs/results.md) has all numbers, how they were measured and what they don't show.
 
@@ -80,7 +81,7 @@ Tell Unwind what the app is doing, so that people can find it later:
 ```ts
 import { runAction } from '@unwind/core';
 
-await runAction(pool, { label: 'New delivery of red shoes', actor: 'priya' }, (tx) =>
+await runAction(pool, { label: 'New delivery of games', actor: 'an assistant' }, (tx) =>
   tx.query('update products set stock = stock + $1 where id = $2', [20, 1]),
 );
 ```
@@ -246,3 +247,6 @@ twice. Run the tests from a PowerShell terminal, which corrects the letter.
 ## Licence
 
 [MIT](LICENSE)
+
+PostgreSQL is a registered trademark of the PostgreSQL Community Association of Canada. Unwind is a
+separate project, and the association has not approved or sponsored it.

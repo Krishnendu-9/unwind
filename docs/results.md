@@ -118,25 +118,25 @@ Measured on PostgreSQL 16.16 with its default settings, in Docker with 4 process
 
 ### Small transactions
 
-| Work           | At the same time | Per second, off     | Per second, on      | Change | Typical time    | Slowest 1%      |
-| -------------- | ---------------- | ------------------- | ------------------- | ------ | --------------- | --------------- |
-| Sell one item  | 1                | 552 (487–667)       | 461 (371–514)       | −17%   | 1.6 ms → 2.0 ms | 3.4 ms → 4.8 ms |
-| Sell one item  | 8                | 3,538 (3,140–3,700) | 2,605 (2,319–2,707) | −26%   | 2.1 ms → 2.9 ms | 4.3 ms → 6.6 ms |
-| Place an order | 1                | 576 (527–683)       | 443 (391–473)       | −23%   | 1.5 ms → 2.1 ms | 4.1 ms → 5.6 ms |
-| Place an order | 8                | 3,400 (3,155–3,464) | 1,875 (1,729–2,305) | −45%   | 2.1 ms → 3.8 ms | 4.8 ms → 9.6 ms |
+| Work           | At the same time | Per second, off     | Per second, on      | Change | Typical time    | Slowest 1%       |
+| -------------- | ---------------- | ------------------- | ------------------- | ------ | --------------- | ---------------- |
+| Sell one item  | 1                | 659 (499–759)       | 415 (354–505)       | −37%   | 1.4 ms → 2.1 ms | 3.8 ms → 5.2 ms  |
+| Sell one item  | 8                | 2,771 (1,968–2,898) | 1,527 (1,365–1,943) | −45%   | 2.8 ms → 4.5 ms | 7.1 ms → 12.9 ms |
+| Place an order | 1                | 596 (541–614)       | 375 (351–401)       | −37%   | 1.6 ms → 2.5 ms | 3.4 ms → 5.5 ms  |
+| Place an order | 8                | 2,552 (2,239–2,681) | 1,215 (902–1,350)   | −52%   | 2.8 ms → 6.0 ms | 7.4 ms → 17.2 ms |
 
 ### One statement that changes 10,000 rows
 
 | Tracking off | Tracking on | Change | Extra time for each row |
 | ------------ | ----------- | ------ | ----------------------- |
-| 62.2 ms      | 1.1 s       | 17×    | 102 µs                  |
+| 93.1 ms      | 1.7 s       | 18×    | 162 µs                  |
 
 ### Size of the log
 
 | Changes                     | For each changed row | For a million changed rows |
 | --------------------------- | -------------------- | -------------------------- |
-| One row in each transaction | 914 bytes            | 914 MB                     |
-| Many rows in one statement  | 695 bytes            | 695 MB                     |
+| One row in each transaction | 932 bytes            | 932 MB                     |
+| Many rows in one statement  | 655 bytes            | 655 MB                     |
 
 Measured with 100,000 rows each, and calculated for a million.
 
@@ -144,26 +144,31 @@ Measured with 100,000 rows each, and calculated for a million.
 
 | Products | Orders that copied it | Read the log | Decide  | Undo everything | Longest wait for a sale |
 | -------- | --------------------- | ------------ | ------- | --------------- | ----------------------- |
-| 100      | 200                   | 58.7 ms      | 17.6 ms | 330 ms          | 183 ms                  |
-| 1,000    | 2,000                 | 395 ms       | 122 ms  | 1.9 s           | 1.1 s                   |
-| 10,000   | 20,000                | 1.5 s        | 440 ms  | 11.0 s          | 6.4 s                   |
+| 100      | 200                   | 87.6 ms      | 4.0 ms  | 447 ms          | 206 ms                  |
+| 1,000    | 2,000                 | 638 ms       | 51.7 ms | 3.4 s           | 2.0 s                   |
+| 10,000   | 20,000                | 2.9 s        | 398 ms  | 22.6 s          | 13.2 s                  |
 
-The log held 377,068 other entries before this.
+The log held 338,165 other entries before this.
 
 <!-- cost:end -->
 
 ### What this means
 
-- **Small transactions get slower, but stay quick.** Each took 0.4 to 1.7 ms longer here. The server
-  handled 17% to 45% fewer of them. A full run just before this one gave 28% to 37%, so take these as
-  rough sizes.
-- **Large changes pay the most.** Tracking adds about a tenth of a millisecond for each changed row.
+- **Small transactions get slower, but stay quick.** Each took 0.7 to 3.2 ms longer here. The server
+  handled 37% to 52% fewer of them. A full run just before this one gave 46% to 56%, and an
+  earlier one 17% to 45%, so take these as rough sizes.
+- **Large changes pay the most.** Tracking adds 0.1 to 0.2 milliseconds for each changed row.
   A nightly job that rewrites a whole table becomes many times slower.
 - **The log grows by roughly 1 GB for a million changes to this shop's products.** Each entry holds the
   whole row before and after, so wide rows need more. `unwind prune` deletes old entries.
 - **A preview of a very large mistake takes seconds**, and changes nothing meanwhile.
-- **While an undo writes, other changes to the same rows wait.** For 30,000 rows that was about 6
+- **While an undo writes, other changes to the same rows wait.** For 30,000 rows that was about 13
   seconds. Rows that aren't part of the undo aren't locked.
+- **The security checks made undoing slower.** The database now compares every undo with its own log
+  before it accepts it. We ran the version from before these checks once on the same morning. It undid
+  300 rows in 220 ms, 3,000 rows in 1.8 seconds and 30,000 rows in 17.0 seconds. So a small undo now
+  takes about twice as long, and a very large one about a third longer. For tracking, we saw no clear
+  difference.
 - **The computer was also doing other work.** Compare off with on, rather than reading the numbers as
   what your server will do. Rows here are small, and the tables fit in memory.
 
