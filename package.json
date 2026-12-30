@@ -35,7 +35,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@testcontainers/postgresql": "^11.14.0",
+    "@testcontainers/postgresql": "^12.2.4",
     "@types/node": "^20.19.43",
     "@types/pg": "^8.23.1",
     "eslint": "^10.17.0",
