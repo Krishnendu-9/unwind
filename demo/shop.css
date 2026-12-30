@@ -237,6 +237,11 @@ small {
 }
 
 @media (max-width: 36rem) {
+  /* Only the name and the button fit into the bar. */
+  header .tag {
+    display: none;
+  }
+
   .columns form {
     grid-template-columns: minmax(0, 1fr) 5.5rem;
   }

@@ -91,12 +91,16 @@ describe('the demo', () => {
     await page.getByRole('cell', { name: '800,000.00' }).waitFor();
     await page.getByRole('button', { name: 'Order', exact: true }).click();
     await page.getByRole('status').getByText('Order 1 × GTA VI').waitFor();
-    for (const width of [360, 768, 1280, 1920]) {
-      await page.setViewportSize({ width, height: 900 });
-      const wide = await page.evaluate<number>('document.documentElement.scrollWidth');
-      expect(wide).toBeLessThanOrEqual(width);
-      const table = await page.getByRole('table').last().boundingBox();
-      expect((table?.x ?? width) + (table?.width ?? 0)).toBeLessThan(width);
+    // Every system brings its own letters, and those of Verdana are among the widest.
+    for (const font of ['system-ui', 'Verdana']) {
+      await page.evaluate(`document.documentElement.style.fontFamily = '${font}'`);
+      for (const width of [360, 768, 1280, 1920]) {
+        await page.setViewportSize({ width, height: 900 });
+        const wide = await page.evaluate<number>('document.documentElement.scrollWidth');
+        expect(wide, font).toBeLessThanOrEqual(width);
+        const table = await page.getByRole('table').last().boundingBox();
+        expect((table?.x ?? width) + (table?.width ?? 0), font).toBeLessThan(width);
+      }
     }
   });
 
