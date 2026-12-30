@@ -96,17 +96,21 @@ What Unwind cannot see or does not support. This list grows as each part is buil
 
 ## The web page
 
-- An access token is all that someone needs to sign in. There is no password, no second step, and it doesn't run out. If one gets lost, remove the account.
+- An access token is all that someone needs to sign in. There is no password and no second step. It runs out after 90 days unless you choose otherwise, and tokens from before version 0.1.0 never do. If one gets lost, run `unwind user renew` or remove the account.
 - Only the web page and its API know accounts and roles. With the database user of the server, or on the command line, anyone can undo under any name. The log then only shows that database user.
 - The name of a removed account can be given to someone else. The log then doesn't tell the two apart.
 - All accounts see the same data. A `viewer` sees every tracked table, with old and new values, unless a `redact` rule keeps a column out of the log.
-- One person can undo anything alone. Nobody has to confirm it.
+- One person can undo anything alone, unless the server was started with `--second-person-over <rows>`. Then a larger undo waits until somebody else confirms it. A request counts for a day.
+- The limit is for one undo. Someone could undo several smaller actions one after another. It also doesn't count for the command line.
+- Whoever may add accounts can make a second one, and so be both people.
 - It has no HTTPS of its own. If other computers should reach it, put a server with HTTPS in front of it.
 - After 10 wrong tokens within a minute, an address has to wait, and so does everyone who shares it, such as the people in one office. Someone there who guesses on purpose can keep the others out. The command line still works.
 - Without `--proxy`, everyone behind a server in front shares one address. Unwind can't notice this by itself.
 - Someone with many addresses can guess from all of them. That doesn't help them against the random tokens that `unwind user add` makes.
 - The counts are kept in memory, so they start again when Unwind does. Two copies of Unwind count separately.
-- It handles two previews or undos at a time, and up to 20 more wait. While it works on a large one, everything else can pause for a second or two.
+- It handles two previews or undos at a time, only one of them for the same account, and up to 20 more wait. While it works on a large one, everything else can pause for a second or two.
+- It stops a preview after 30 seconds, or when the person who asked for it leaves. An undo is always finished, and can take longer.
+- Two people with large undos can still keep everyone else waiting until these are done.
 - It refuses actions that involve more than 50,000 changed rows, later changes or copies. The command line has no such limit, but needs enough memory: about 300 MB for 50,000 small rows, and more for wide ones.
 - One answer counts for all rows of a question. To answer for single rows, use `unwind plan --save`.
 - It shows at most 200 rows for each line and says how many there are. `unwind plan --expand` shows all.

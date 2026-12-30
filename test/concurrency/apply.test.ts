@@ -231,7 +231,10 @@ describe('deadlocks', () => {
     }
     const plans = await Promise.all(mistakes.map((id) => plan(pool, id)));
     const results = await Promise.all(
-      mistakes.map((id, i) => apply(pool, id, plans[i] ?? { fingerprint: '', items: [] })),
+      mistakes.map((id, i) =>
+        // They take turns, and a busy computer can need longer for ten than the usual 5 seconds.
+        apply(pool, id, plans[i] ?? { fingerprint: '', items: [] }, { lockTimeoutMs: 60_000 }),
+      ),
     );
     expect(results.map(({ status }) => status)).toEqual(mistakes.map(() => 'applied'));
     expect(await products()).toMatchObject([{ stock: 100 }, { stock: 100 }, { stock: 100 }]);

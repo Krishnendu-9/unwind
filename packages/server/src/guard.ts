@@ -1,22 +1,38 @@
-import { findAccount, ROLES, type Account, type Role } from '@unwind/core';
+import { findAccount, ROLES, type FoundAccount, type Role } from '@unwind/core';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
 import type { ErrorResponse } from './api.js';
-import { Limiter, networkOf } from './limits.js';
+import { Limiter, networkOf, Tries, type Outcome } from './limits.js';
+import type { Metrics, RefusalReason } from './metrics.js';
 
 /** Wrong tokens that an address may send within a minute before it has to wait. */
 const MAX_WRONG_TOKENS = 10;
 
-/** Requests with a right token that an address may send within a minute. */
+/** Requests that an account may send within a minute, from wherever. */
 const MAX_REQUESTS = 300;
+
+/** Requests with a right token that an address may send within a minute. An office can share one. */
+const MAX_REQUESTS_OF_ADDRESS = 1_200;
+
+/** Different tokens from one address that may wait for others to be looked up. */
+const MAX_WAITING = 300;
 
 /** Reports about wrong tokens within a minute, so that nobody can fill the disk with them. */
 const MAX_REPORTS = 100;
 
-const accounts = new WeakMap<FastifyRequest, Account>();
+const accounts = new WeakMap<FastifyRequest, FoundAccount>();
+
+export function isSignedIn(request: FastifyRequest): boolean {
+  return accounts.has(request);
+}
+
+/** Null if nobody is signed in. */
+export function nameOf(request: FastifyRequest): string | null {
+  return accounts.get(request)?.name ?? null;
+}
 
 /** Whose request this is. Only for addresses behind the guard. */
-export function accountOf(request: FastifyRequest): Account {
+export function accountOf(request: FastifyRequest): FoundAccount {
   const account = accounts.get(request);
   if (!account) {
     throw new Error('Nobody has checked who sent this request');
@@ -42,15 +58,24 @@ export function needs(least: Role, toDoWhat: string): Hook {
 }
 
 /** Finds out who sent a request. Turns away strangers, and anyone who sends too many. */
-export function createGuard(pool: Pool, onWarning: (text: string) => void): Hook {
+export function createGuard(pool: Pool, onWarning: (text: string) => void, metrics: Metrics): Hook {
   const wrongTokens = new Limiter(MAX_WRONG_TOKENS);
-  const requests = new Limiter(MAX_REQUESTS);
+  const byAccount = new Limiter(MAX_REQUESTS);
+  const byAddress = new Limiter(MAX_REQUESTS_OF_ADDRESS);
   const reports = new Limiter(MAX_REPORTS);
-  const lookups = new Map<string, Promise<Account | undefined>>();
+  const tries = new Tries(wrongTokens, MAX_WAITING);
+  type Found = Outcome<FoundAccount | undefined>;
+  const lookups = new Map<string, Promise<Found>>();
 
-  const refuse = (reply: FastifyReply, tooMany: string, seconds: number): FastifyReply => {
+  const refuse = (
+    reply: FastifyReply,
+    reason: RefusalReason,
+    tooMany: string,
+    seconds: number,
+  ): FastifyReply => {
+    metrics.refused.add({ reason });
     const body: ErrorResponse = {
-      error: `${tooMany} from this address. Try again in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}.`,
+      error: `${tooMany}. Try again in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}.`,
     };
     return reply.code(429).header('retry-after', seconds).send(body);
   };
@@ -62,32 +87,28 @@ export function createGuard(pool: Pool, onWarning: (text: string) => void): Hook
     }
   };
 
-  async function lookUp(token: string, ip: string, caller: string): Promise<Account | undefined> {
-    // Counted before the database answers. Otherwise many guesses at the same moment would all be
-    // looked up before the first one counts.
-    const attempts = wrongTokens.count(caller);
-    let account: Account | undefined;
-    try {
-      account = await findAccount(pool, token);
-    } catch (error) {
-      wrongTokens.takeBack(caller);
-      throw error;
+  async function lookUp(token: string, ip: string, caller: string): Promise<Found> {
+    const found = await tries.run(
+      caller,
+      () => findAccount(pool, token),
+      (account) => account === undefined,
+    );
+    const mistakes = found.status === 'done' ? found.mistakes : 0;
+    if (mistakes > 0) {
+      metrics.wrongTokens.add({});
     }
-    if (account) {
-      wrongTokens.takeBack(caller);
-    } else if (attempts === 1) {
+    if (mistakes === 1) {
       report(`A wrong access token came from ${ip}.`);
-    } else if (attempts === MAX_WRONG_TOKENS) {
+    } else if (mistakes === MAX_WRONG_TOKENS) {
       report(
-        `${attempts} wrong access tokens came from ${caller} within a minute. Its requests are refused for now.`,
+        `${mistakes} wrong access tokens came from ${caller} within a minute. Its requests are refused for now.`,
       );
     }
-    return account;
+    return found;
   }
 
   /** Asks once for requests with the same token at the same moment. A page often sends several. */
-  function identify(token: string, ip: string): Promise<Account | undefined> {
-    const caller = networkOf(ip);
+  function identify(token: string, ip: string, caller: string): Promise<Found> {
     const key = JSON.stringify([caller, token]);
     let lookup = lookups.get(key);
     if (!lookup) {
@@ -103,21 +124,45 @@ export function createGuard(pool: Pool, onWarning: (text: string) => void): Hook
     // Comes before looking at the token. Otherwise a guesser would still find out which one is right.
     const pause = wrongTokens.secondsToWait(caller);
     if (pause > 0) {
-      return refuse(reply, 'Too many wrong access tokens', pause);
+      return refuse(reply, 'wrong tokens', 'Too many wrong access tokens from this address', pause);
     }
     // Any web site can make a visitor's browser send requests here, but not with a token. If those
     // counted, it could lock its visitors out.
     const token = /^Bearer (\S.*)$/.exec(headers.authorization ?? '')?.[1];
-    const account = token === undefined ? undefined : await identify(token, ip);
+    const found = token === undefined ? undefined : await identify(token, ip, caller);
+    if (found?.status === 'too many mistakes') {
+      return refuse(
+        reply,
+        'wrong tokens',
+        'Too many wrong access tokens from this address',
+        found.secondsToWait,
+      );
+    }
+    if (found?.status === 'too many waiting') {
+      return refuse(reply, 'requests', 'Too many requests from this address', 1);
+    }
+    const account = found?.result;
     if (!account) {
-      const body: ErrorResponse = { error: 'The access token is missing or wrong.' };
+      const body: ErrorResponse = { error: 'This access token is not right.' };
       return reply.code(401).send(body);
     }
-    const wait = requests.secondsToWait(caller);
-    if (wait > 0) {
-      return refuse(reply, 'Too many requests', wait);
+    // Known, so it isn't a guess, and doesn't count as one.
+    if (account.expired) {
+      const body: ErrorResponse = {
+        error: 'This access token has run out. Whoever manages the accounts can renew it.',
+      };
+      return reply.code(401).send(body);
     }
-    requests.count(caller);
+    const ownPause = byAccount.secondsToWait(account.name);
+    if (ownPause > 0) {
+      return refuse(reply, 'requests', 'Too many requests from this account', ownPause);
+    }
+    const wait = byAddress.secondsToWait(caller);
+    if (wait > 0) {
+      return refuse(reply, 'requests', 'Too many requests from this address', wait);
+    }
+    byAccount.count(account.name);
+    byAddress.count(caller);
     accounts.set(request, account);
     return undefined;
   };

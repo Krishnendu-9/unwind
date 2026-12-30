@@ -1,12 +1,16 @@
-import type { PreviewView } from '@unwind/core';
-import type { ActionList, ApplyRequest, ApplyResponse, Me } from '@unwind/server';
+import type {
+  ActionList,
+  ApplyRequest,
+  ApplyResponse,
+  ErrorResponse,
+  Me,
+  PreviewResponse,
+} from '@unwind/server';
 
 /** Who is using the page. Kept until the browser tab is closed. */
 export interface Session extends Me {
   token: string;
 }
-
-export const WRONG_TOKEN = 'This access token is not right.';
 
 /** The server explained why it can't do this. */
 export class RefusedError extends Error {}
@@ -16,7 +20,7 @@ export class UnknownOutcomeError extends Error {}
 
 export interface Api {
   listActions: (filter: { before?: number; actor?: string }) => Promise<ActionList>;
-  preview: (id: number) => Promise<PreviewView>;
+  preview: (id: number) => Promise<PreviewResponse>;
   apply: (id: number, request: ApplyRequest) => Promise<ApplyResponse>;
 }
 
@@ -41,18 +45,15 @@ export async function signIn(token: string): Promise<Session> {
   } catch {
     throw new RefusedError(NO_ANSWER);
   }
-  if (reply.status === 401) {
-    throw new RefusedError(WRONG_TOKEN);
-  }
   return reply.ok ? { ...((await reply.json()) as Me), token } : refuse(reply);
 }
 
-/** `onSignedOut` is called when the server doesn't accept the token any more. */
-export function createApi({ token }: Session, onSignedOut: () => void): Api {
+/** `onSignedOut` is called with the reason when the server doesn't accept the token any more. */
+export function createApi({ token }: Session, onSignedOut: (reason: string) => void): Api {
   async function send(method: string, path: string, body?: object): Promise<Response> {
     const reply = await request(token, method, path, body);
     if (reply.status === 401) {
-      onSignedOut();
+      onSignedOut(await reasonOf(reply.clone()));
     }
     return reply;
   }
@@ -98,8 +99,14 @@ export function createApi({ token }: Session, onSignedOut: () => void): Api {
 }
 
 async function refuse(reply: Response): Promise<never> {
-  const body = (await reply.json().catch(() => ({}))) as { error?: string };
-  throw new RefusedError(body.error ?? `The server answered with an error (${reply.status}).`);
+  throw new RefusedError(await reasonOf(reply));
+}
+
+async function reasonOf(reply: Response): Promise<string> {
+  const { error, requestId } = (await reply.json().catch(() => ({}))) as Partial<ErrorResponse>;
+  const reason = error ?? `The server answered with an error (${reply.status}).`;
+  // Whoever reads the log of the server finds the reason with this number.
+  return requestId === undefined ? reason : `${reason} (Request ${requestId})`;
 }
 
 export function messageOf(error: unknown): string {

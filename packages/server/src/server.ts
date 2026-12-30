@@ -1,10 +1,14 @@
+import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import fastifyStatic from '@fastify/static';
 import { fastify, type FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import { answerError } from './errors.js';
-import { createGuard } from './guard.js';
+import { createGuard, nameOf } from './guard.js';
+import { addHealth } from './health.js';
+import { Metrics } from './metrics.js';
+import { BusyError, Queue } from './queue.js';
 import { addRoutes } from './routes.js';
 
 /** For each kind of row that is read. A preview of this many needs some 300 MB for a few seconds. */
@@ -13,14 +17,38 @@ const MAX_ROWS = 50_000;
 /** How long a request may take to arrive. Without a limit, a few slow ones could stay forever. */
 const REQUEST_TIMEOUT = 120_000;
 
+/** Previews and undos at the same time. More wouldn't be faster, but would need more memory. */
+const AT_ONCE = 2;
+const MAX_WAITING = 20;
+/** Of these, for one account. The page only ever asks for one at a time. */
+const MAX_WAITING_EACH = 5;
+
+/** How long a preview may take. One of 30,000 rows took 3 seconds. See docs/results.md. */
+const PREVIEW_SECONDS = 30;
+
 /** Enough for everything but an approval. */
 const MAX_BODY = 64 * 1024;
+
+/** One request, for the log. It has no token, and nothing that was sent or asked for. */
+export interface RequestEntry {
+  requestId: string;
+  method: string;
+  /** Such as `/api/actions/:id`, or null if there is nothing at the address. */
+  route: string | null;
+  status: number;
+  ms: number;
+  address: string;
+  /** Who was signed in. */
+  account: string | null;
+}
 
 export interface ServerOptions {
   /** The folder with the built page. */
   webRoot: string;
   /** Hears about errors that aren't explained to the caller. */
-  onError?: (error: Error) => void;
+  onError?: (error: Error, requestId: string) => void;
+  /** Hears about every request, once it was answered. */
+  onRequest?: (entry: RequestEntry) => void;
   /** Hears about wrong access tokens, and where they came from. */
   onWarning?: (text: string) => void;
   /**
@@ -30,6 +58,10 @@ export interface ServerOptions {
   proxy?: string;
   /** Actions that involve more rows than this are left to the command line. */
   maxRows?: number;
+  /** A preview that takes longer than this is stopped, so that others get their turn. */
+  previewSeconds?: number;
+  /** An undo that writes to more rows than this has to be confirmed by a second person. */
+  secondPersonOver?: number;
 }
 
 /** Finds the page that `npm run build` made. */
@@ -48,19 +80,27 @@ export async function createServer(
     webRoot,
     onError = () => undefined,
     onWarning = () => undefined,
+    onRequest = () => undefined,
     proxy,
     maxRows = MAX_ROWS,
+    previewSeconds = PREVIEW_SECONDS,
+    secondPersonOver = Infinity,
   }: ServerOptions,
 ): Promise<FastifyInstance> {
   const app = fastify({
     bodyLimit: MAX_BODY,
     requestTimeout: REQUEST_TIMEOUT,
+    // Never taken from the request, or else someone could fill the log with what they like.
+    genReqId: () => randomUUID(),
     ...(proxy !== undefined && { trustProxy: proxy }),
     // By default, Fastify changes values until they fit and drops fields that it doesn't know.
     ajv: { customOptions: { coerceTypes: false, removeAdditional: false } },
   });
-  app.addHook('onRequest', async (_request, reply) => {
+  const queue = new Queue(AT_ONCE, MAX_WAITING, MAX_WAITING_EACH);
+  const metrics = new Metrics(queue);
+  app.addHook('onRequest', async (request, reply) => {
     void reply.headers({
+      'x-request-id': request.id,
       'content-security-policy':
         "default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
       'referrer-policy': 'no-referrer',
@@ -68,9 +108,30 @@ export async function createServer(
     });
     return Promise.resolve();
   });
-  app.setErrorHandler((error, _request, reply) => answerError(error, reply, onError));
+  app.addHook('onResponse', async (request, { statusCode: status, elapsedTime }) => {
+    const { id: requestId, method, ip: address, routeOptions } = request;
+    const route = routeOptions.url ?? null;
+    metrics.requests.add({ method, route: route ?? 'none', status }, elapsedTime / 1000);
+    const ms = Math.round(elapsedTime);
+    onRequest({ requestId, method, route, status, ms, address, account: nameOf(request) });
+    return Promise.resolve();
+  });
+  app.setErrorHandler((error, request, reply) => {
+    if (error instanceof BusyError) {
+      metrics.refused.add({ reason: 'queue' });
+    }
+    return answerError(error, request, reply, onError);
+  });
 
-  const letIn = createGuard(pool, onWarning);
+  app.addHook('onClose', () => {
+    metrics.stop();
+  });
+
+  addHealth(app, pool, onError);
+  const letIn = createGuard(pool, onWarning, metrics);
+  app.get('/metrics', { onRequest: letIn }, (_request, reply) =>
+    reply.type(Metrics.contentType).send(metrics.read()),
+  );
   await app.register(
     (api, _options, done) => {
       // Runs before the body is read, for unknown paths too.
@@ -78,7 +139,7 @@ export async function createServer(
         void reply.header('cache-control', 'no-store');
         return letIn(request, reply);
       });
-      addRoutes(api, pool, { maxRows });
+      addRoutes(api, pool, { maxRows, previewSeconds, secondPersonOver, queue, metrics });
       // Without this, the page's files would be searched, and nobody would be asked for the token.
       api.all('/*', (_request, reply) =>
         reply.code(404).send({ error: 'There is nothing at this address.' }),

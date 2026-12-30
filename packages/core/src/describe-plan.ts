@@ -1,6 +1,6 @@
 import type { Pool, PoolClient } from 'pg';
 import { loadTableFacts } from './catalog.js';
-import { RowStore, type RowRef } from './loader.js';
+import { RowStore, type RowRef } from './loader/rows.js';
 import { getAction } from './log.js';
 import {
   describePreview,
@@ -13,7 +13,7 @@ import type { Plan } from './planner/plan-types.js';
 import { rowKey } from './planner/snapshot.js';
 import { without } from './planner/fold.js';
 import { toJsonObject, type Cells } from './planner/values.js';
-import { inTransaction } from './transaction.js';
+import { inTransaction, type TimeLimits } from './transaction.js';
 
 /**
  * Puts a plan into words, and finds out what people call the rows in it. Names only help to
@@ -22,7 +22,7 @@ import { inTransaction } from './transaction.js';
 export async function describePlan(
   pool: Pool,
   undo: Plan,
-  { maxRows = Infinity }: { maxRows?: number } = {},
+  { maxRows = Infinity, ...limits }: { maxRows?: number } & TimeLimits = {},
 ): Promise<PreviewView> {
   // The first round only finds out which rows are shown. A plan can have many more.
   const shown: RowRef[] = [];
@@ -31,15 +31,21 @@ export async function describePlan(
     return undefined;
   };
   describePreview(undo, { names: collect, maxRows });
-  return describePreview(undo, { names: await findNames(pool, undo.action.id, shown), maxRows });
+  const names = await findNames(pool, undo.action.id, shown, limits);
+  return describePreview(undo, { names, maxRows });
 }
 
 /**
  * A row without a name of its own, such as an order, is named after the rows that it belongs to:
  * "asha@example.test, Red shoe".
  */
-async function findNames(pool: Pool, actionId: number, shown: readonly RowRef[]): Promise<NameOf> {
-  const { rows } = await getAction(pool, actionId);
+async function findNames(
+  pool: Pool,
+  actionId: number,
+  shown: readonly RowRef[],
+  limits: TimeLimits,
+): Promise<NameOf> {
+  const { rows } = await getAction(pool, actionId, limits);
   // If the mistake renamed or deleted something, people know it by its old name.
   const logged = rowNames(rows);
   const unnamed = shown.filter(({ table, pk }) => logged(table, pk) === undefined);
@@ -96,6 +102,7 @@ async function findNames(pool: Pool, actionId: number, shown: readonly RowRef[])
       };
     },
     'isolation level repeatable read read only',
+    limits,
   );
 }
 

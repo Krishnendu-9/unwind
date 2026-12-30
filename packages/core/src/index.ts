@@ -4,9 +4,11 @@ export {
   hasAccounts,
   listAccounts,
   removeAccount,
+  renewAccount,
   renderAccounts,
   ROLES,
   type Account,
+  type FoundAccount,
   type NewAccount,
   type Role,
   type StoredAccount,
@@ -23,14 +25,14 @@ export {
   type PruneResult,
   type ScrubResult,
 } from './housekeeping.js';
-export { install, type InstallResult } from './install.js';
+export { checkReady, install, type InstallResult } from './install.js';
 export {
   ActionNotFoundError,
   HiddenRowsError,
   TooManyRowsError,
   UntrustedCodeError,
   type ReadLimits,
-} from './loader.js';
+} from './loader/limits.js';
 export {
   describeAction,
   getAction,
@@ -42,7 +44,13 @@ export {
   type ActionSummary,
   type ChangedRow,
 } from './log.js';
-export { plan } from './plan-action.js';
+export { plan, planApproved } from './plan-action.js';
+export {
+  confirmUndoRequest,
+  findUndoRequest,
+  requestUndo,
+  type UndoRequest,
+} from './second-person.js';
 export type { Approved } from './planner/approval.js';
 export { InvalidAnswersError } from './planner/conflicts.js';
 export {
@@ -83,6 +91,7 @@ export {
   type SuggestionResult,
 } from './suggestions.js';
 export { distrustCode, listAppCode, trustCode, type AppCode } from './trust.js';
+export type { TimeLimits } from './transaction.js';
 export {
   findSchemaDrift,
   runMigration,

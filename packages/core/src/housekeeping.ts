@@ -1,5 +1,5 @@
 import type { Pool } from 'pg';
-import { UntrustedCodeError } from './loader.js';
+import { UntrustedCodeError } from './loader/limits.js';
 import type { ForeignCode } from './planner/snapshot.js';
 import { inTransaction } from './transaction.js';
 

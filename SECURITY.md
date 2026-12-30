@@ -29,20 +29,26 @@ production, and only the newest version gets fixes.
 | guess a token                                       | Tokens are random, and 10 wrong ones a minute are the limit    | [stops an address that guesses the token, and says so once](test/integration/server.test.ts)                           |
 | get around that limit with many guesses at once     | A guess counts before it is looked up                          | [cannot be found out by guessing many tokens at the same moment](test/integration/accounts.test.ts)                    |
 | get around it with a made-up address                | Only a proxy that was named is believed                        | [believes only a proxy that it was told about who is asking](test/integration/server.test.ts)                          |
+| learn about the database from an error              | Only the server's own log has the reason                       | [tells strangers nothing about it, and the log everything: %s](test/integration/server.test.ts)                        |
 | lock others out from a web site they visit          | Requests without a token don't count                           | [does not count requests without a token, which any web site can make a browser send](test/integration/server.test.ts) |
 | use a signed-in person's browser, or frame the page | No cookies, no access for other sites, a strict content policy | [serves the page to anyone, and does not let other sites use it](test/integration/server.test.ts)                      |
 | find tokens in a stolen database                    | Only hashes are stored                                         | [have long random tokens, which the database never sees](test/integration/accounts.test.ts)                            |
 
 ### With an account
 
-| Someone tries to                               | What stops them                                        | Test                                                                                                      |
-| ---------------------------------------------- | ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
-| do more than their role allows                 | The server checks the role before it reads the request | [depends on its role](test/integration/accounts.test.ts)                                                  |
-| undo something in a colleague's name           | The name comes from the account                        | [is written down under its own name, and nobody can choose another](test/integration/accounts.test.ts)    |
-| go on after being removed                      | Every request looks the account up                     | [ends the moment the account is removed](test/integration/accounts.test.ts)                               |
-| keep the server busy with large previews       | Two at a time, taking turns                            | [wait for each other, and nobody else has to wait for them](test/integration/server.test.ts)              |
-| fill its memory                                | Limits on rows and on the size of a request            | [is refused where nothing large is needed](test/integration/attacks.test.ts)                              |
-| approve one thing and have another carried out | An undo only counts for the preview that was seen      | [changes nothing and sends a new preview if something changed meanwhile](test/integration/server.test.ts) |
+| Someone tries to                               | What stops them                                              | Test                                                                                                           |
+| ---------------------------------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| do more than their role allows                 | The server checks the role before it reads the request       | [depends on its role](test/integration/accounts.test.ts)                                                       |
+| undo something in a colleague's name           | The name comes from the account                              | [is written down under its own name, and nobody can choose another](test/integration/accounts.test.ts)         |
+| use a token that was forgotten                 | It runs out after 90 days unless someone chose otherwise     | [ends when its time is over, without keeping others in the same office out](test/integration/accounts.test.ts) |
+| undo very much alone                           | If the server is told to, somebody else has to confirm it    | [waits until someone else confirms it](test/integration/second-person.test.ts)                                 |
+| confirm something else than was asked for      | It only counts with the same preview and the same answers    | [needs both to agree on single rows too](test/integration/second-person.test.ts)                               |
+| go on after being removed                      | Every request looks the account up                           | [ends the moment the account is removed](test/integration/accounts.test.ts)                                    |
+| keep the server busy with large previews       | One at a time for each account, and only while someone waits | [of one account leave a place for everybody else](test/integration/server.test.ts)                             |
+| start slow previews and leave                  | The database stops working on them                           | [stops in the database as soon as the caller leaves](test/integration/server.test.ts)                          |
+| send very many requests                        | Limits for each account and each address                     | [slows down whoever has the token too, from wherever it is used](test/integration/server.test.ts)              |
+| fill its memory                                | Limits on rows and on the size of a request                  | [is refused where nothing large is needed](test/integration/attacks.test.ts)                                   |
+| approve one thing and have another carried out | An undo only counts for the preview that was seen            | [changes nothing and sends a new preview if something changed meanwhile](test/integration/server.test.ts)      |
 
 ### Through the app and its database
 
@@ -91,8 +97,8 @@ Nothing can stop these. `unwind verify` shows them, if the log was sealed before
 
 - **Someone with full rights, before the next seal.** A superuser or a member of `unwind_owner` can change what `unwind seal` hasn't covered yet, or stop the recording. Someone who controls the server can also show one thing to `unwind verify` and another to everyone else.
 - **Someone with the server's database password.** They can read the whole log and undo anything under any name. Only the database user is certain then.
-- **An approved account that means harm.** One `operator` can undo anything alone. It is logged and can be undone again.
-- **A lost token.** It works until the account is removed.
+- **An approved account that means harm.** One `operator` can undo anything alone, unless you use `--second-person-over`. It is logged and can be undone again.
+- **A lost token.** It works until it runs out, or until the account is renewed or removed.
 - **A flood of requests from many addresses.** That is work for the server in front.
 - **Code that looks harmless.** Unwind shows it exactly, but a person has to understand it. Letters of different alphabets can look the same.
 
@@ -103,6 +109,6 @@ Nothing can stop these. `unwind verify` shows them, if the log was sealed before
 - Let the app connect with a user that doesn't own its tables, and Unwind with a user in `unwind_operator`. [demo/roles.sql](demo/roles.sql) shows both. Neither should be a superuser.
 - Right after you track a table with passwords or similar columns, add a `redact` rule for each of them. Then run `unwind scrub`, which takes out what was logged in between.
 - If others should reach the web page, put a server with HTTPS in front and name it with `--proxy`.
-- Give everyone an account of their own, with the lowest role that is enough.
+- Give everyone an account of their own, with the lowest role that is enough. Start the page with `--second-person-over 1000`, or another number, if nobody should undo that many rows alone.
 - Run `unwind seal --to <file>` every hour with a user in `unwind_operator`, and keep the file on another computer. Run `unwind verify --against <file>` from time to time.
 - Run `unwind doctor` regularly. It says what isn't recorded and which code waits for approval.

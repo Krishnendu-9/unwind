@@ -1,5 +1,5 @@
 import pg, { type PoolClient } from 'pg';
-import { RowStore, sameColumns } from './loader.js';
+import { RowStore, sameColumns } from './loader/rows.js';
 import type { WriteItem } from './planner/plan-types.js';
 import { rowKey, type Rule, type Snapshot, type TableFacts } from './planner/snapshot.js';
 import { sameValue, toJsonObject, type Cells, type JsonText } from './planner/values.js';

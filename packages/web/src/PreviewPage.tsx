@@ -1,4 +1,5 @@
-import type { Answer, LineView, PreviewView, QuestionView, ResultView } from '@unwind/core';
+import type { Answer, LineView, QuestionView, ResultView } from '@unwind/core';
+import type { PreviewResponse } from '@unwind/server';
 import { useEffect, useRef, useState } from 'react';
 import { messageOf, UnknownOutcomeError, type Api } from './api.js';
 import { Heading, Icon, Problem, Rows, Time } from './parts.js';
@@ -13,7 +14,7 @@ interface PreviewProps {
 }
 
 export function PreviewPage({ api, id, mayUndo }: PreviewProps): React.JSX.Element {
-  const [preview, setPreview] = useState<PreviewView>();
+  const [preview, setPreview] = useState<PreviewResponse>();
   const [answers, setAnswers] = useState<Answers>({});
   const [outdated, setOutdated] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -28,6 +29,7 @@ export function PreviewPage({ api, id, mayUndo }: PreviewProps): React.JSX.Eleme
       (view) => {
         if (current) {
           setPreview(view);
+          setAnswers(answersShown(view));
         }
       },
       (error: unknown) => {
@@ -41,7 +43,7 @@ export function PreviewPage({ api, id, mayUndo }: PreviewProps): React.JSX.Eleme
     };
   }, [api, id]);
 
-  async function undo(approved: PreviewView): Promise<void> {
+  async function undo(approved: PreviewResponse): Promise<void> {
     setBusy(true);
     setProblem(undefined);
     try {
@@ -90,7 +92,8 @@ export function PreviewPage({ api, id, mayUndo }: PreviewProps): React.JSX.Eleme
     );
   }
 
-  const { action, changes, kept, notes, warnings, alreadyUndone } = preview;
+  const { action, changes, kept, notes, warnings, alreadyUndone, request } = preview;
+  const waiting = request?.own === true;
   const questions = preview.questions.filter(({ options }) => options.length > 1);
   const impossible = preview.questions.filter(({ options }) => options.length < 2);
   const open = questions.filter((question) => !answers[question.id]).length;
@@ -127,6 +130,8 @@ export function PreviewPage({ api, id, mayUndo }: PreviewProps): React.JSX.Eleme
           new preview. Please decide again.
         </Problem>
       )}
+
+      {request && <Request {...request} questions={preview.questions} />}
 
       <div className="columns">
         <div className="facts">
@@ -186,7 +191,7 @@ export function PreviewPage({ api, id, mayUndo }: PreviewProps): React.JSX.Eleme
                   number={questions.length > 1 ? index + 1 : undefined}
                   question={question}
                   answer={answers[question.id]}
-                  mayAnswer={mayUndo}
+                  mayAnswer={mayUndo && !waiting}
                   onAnswer={(answer) => {
                     setAnswers((given) => ({ ...given, [question.id]: answer }));
                   }}
@@ -202,6 +207,8 @@ export function PreviewPage({ api, id, mayUndo }: PreviewProps): React.JSX.Eleme
         <p className="bar">
           Your account may only look. Someone who may undo sees the same preview.
         </p>
+      ) : waiting ? (
+        <p className="bar">Nothing has been changed yet. Somebody else has to confirm this undo.</p>
       ) : possible ? (
         <div className="bar">
           <span>
@@ -241,6 +248,54 @@ export function PreviewPage({ api, id, mayUndo }: PreviewProps): React.JSX.Eleme
         />
       )}
     </>
+  );
+}
+
+/**
+ * What the first person answered. Through the API, single rows can have an answer too. This page
+ * doesn't show those, so they are left out, and then it counts as a different undo.
+ */
+function answersShown({ questions, request }: PreviewResponse): Answers {
+  return Object.fromEntries(
+    questions.flatMap(({ id }) => {
+      const answer = request?.answers[id];
+      return answer ? [[id, answer]] : [];
+    }),
+  );
+}
+
+/** A large undo that waits for somebody else. */
+function Request({
+  by,
+  at,
+  own,
+  answers,
+  questions,
+}: NonNullable<PreviewResponse['request']> &
+  Pick<PreviewResponse, 'questions'>): React.JSX.Element {
+  const forRows = Object.keys(answers).some((id) => questions.every((one) => one.id !== id));
+  return (
+    <Problem>
+      {own ? (
+        <>
+          You asked for this undo, <Time at={at} />. It changes many rows, so somebody else who may
+          undo has to open this page and confirm it within a day.
+        </>
+      ) : (
+        <>
+          {by} asked for this undo, <Time at={at} />. It changes many rows, so somebody else has to
+          confirm it. The answers below are the ones {by} gave. If you change one, it counts as a
+          new request, and somebody else has to confirm that.
+          {forRows && (
+            <>
+              {' '}
+              {by} also answered for single rows, which this page can’t show. If you go on without
+              them, that can be a new request too.
+            </>
+          )}
+        </>
+      )}
+    </Problem>
   );
 }
 

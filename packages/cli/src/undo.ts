@@ -107,6 +107,7 @@ export const applyCommand: Command = {
           return EXIT.stale;
         case 'already_undone':
         case 'failed':
+        case 'needs_second_person': // Only the server sets a limit.
           return EXIT.failed;
       }
     };

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { addAccount, removeAccount } from '@unwind/core';
+import { addAccount, removeAccount, renewAccount } from '@unwind/core';
+import type { PreviewResponse } from '@unwind/server';
 import type pg from 'pg';
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -43,7 +44,7 @@ beforeEach(async () => {
   await addAccount(pool, { name: 'Asha', role: 'operator', token });
   ({ address, stop } = await serveUnwind(shop.url));
   page = await browser.newPage();
-  page.setDefaultTimeout(10_000);
+  page.setDefaultTimeout(60_000);
   complaints = [];
   page.on('pageerror', (error) => complaints.push(error.message));
   page.on('console', (message) => {
@@ -297,6 +298,88 @@ describe('the web page', () => {
     await page.getByRole('alert').getByText('This access token is not right').waitFor();
   });
 
+  it('says that an access token has run out, and warns a week before', async () => {
+    await pool.query("update unwind.account set expires_at = now() + interval '3 days'");
+    await signIn();
+    await page.getByText('Your access token runs out').waitFor();
+    // The list has to be there first. Otherwise its request could be the one that is refused.
+    await page.getByText('Loading…').waitFor({ state: 'detached' });
+
+    await pool.query("update unwind.account set expires_at = now() - interval '1 second'");
+    await page.reload();
+    await page.getByText('This access token has run out').waitFor();
+    await signIn();
+    await page.getByText('Whoever manages the accounts can renew it').waitFor();
+    const fresh = await renewAccount(pool, 'Asha', { days: 90 });
+    await signIn(fresh);
+    await page.getByRole('heading', { name: 'What was done' }).waitFor();
+    expect(await page.getByText('Your access token runs out').count()).toBe(0);
+  });
+
+  it('asks a second person to confirm a large undo, with the answers of the first', async () => {
+    await stop();
+    ({ address, stop } = await serveUnwind(shop.url, '--second-person-over', '2'));
+    const secret = randomUUID();
+    await addAccount(pool, { name: 'Ben', role: 'operator', token: secret });
+    await page.goto(address);
+    await wrongPrice();
+    await signIn();
+    await openPreview();
+    await answerBoth();
+    await confirm();
+    await page.getByRole('heading', { name: 'Waiting for a second person' }).waitFor();
+    await page.getByText('Ask someone else who may undo').waitFor();
+    expect(await shopNow()).toEqual({ prices: [100, 25, 5], paid: [100, 100] });
+
+    await page.getByRole('link', { name: 'Back to the list' }).click();
+    await openPreview();
+    await page.getByText('You asked for this undo').waitFor();
+    expect(await undoButton().count()).toBe(0);
+
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await signIn(secret);
+    await page.getByText('Asha asked for this undo').waitFor();
+    expect(await page.getByRole('radio', { checked: true }).count()).toBe(2);
+    await confirm();
+    await page.getByText('Asked for by Asha, and confirmed by Ben').waitFor();
+    expect((await shopNow()).prices).toEqual([10, 25, 5]);
+  });
+
+  it('says if the first person also answered for single rows', async () => {
+    await stop();
+    ({ address, stop } = await serveUnwind(shop.url, '--second-person-over', '0'));
+    const secret = randomUUID();
+    await addAccount(pool, { name: 'Ben', role: 'operator', token: secret });
+    const id = await wrongPrice();
+    const ask = async (path: string, body?: object): Promise<unknown> => {
+      const reply = await fetch(`${address}/api/actions/${id}/${path}`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${token}`,
+          ...(body && { 'content-type': 'application/json' }),
+        },
+        ...(body && { body: JSON.stringify(body) }),
+      });
+      return reply.json();
+    };
+    const view = (await ask('plan')) as PreviewResponse;
+    const orders = view.questions.find(({ itemIds }) => itemIds.length === 2);
+    await ask('apply', {
+      fingerprint: view.fingerprint,
+      items: view.questions.flatMap(({ itemIds }) => itemIds),
+      answers: { [orders?.id ?? '']: 'restore', [orders?.itemIds[0] ?? '']: 'keep' },
+    });
+
+    await page.goto(address);
+    await signIn(secret);
+    await openPreview();
+    await page.getByText('Asha also answered for single rows').waitFor();
+    await page.getByLabel('Keep the later value').check();
+    await confirm();
+    await page.getByRole('heading', { name: 'Waiting for a second person' }).waitFor();
+    expect(await shopNow()).toEqual({ prices: [100, 25, 5], paid: [100, 100] });
+  });
+
   it('can be used with the keyboard alone', async () => {
     await act('rahul', 'Rename', "update products set name = 'X' where id = 1");
     await signIn();
@@ -496,6 +579,43 @@ describe('unwind serve', () => {
     expect(open.err).toContain('--proxy');
     const behind = ['--port', '0', '--proxy', '10.0.0.1, 192.168.0.0/16'];
     expect(await start({}, ...behind)).toEqual({ code: 0, err: '' });
+  });
+
+  it('can log every request for a program, one JSON object on each line', async () => {
+    let out = '';
+    let err = '';
+    const code = await run(['serve', '--port', '0', '--log', 'json'], {
+      env: { DATABASE_URL: shop.url },
+      user: 'tester',
+      out: (text) => (out += text),
+      err: (text) => (err += text),
+      untilStopped: async () => {
+        const root = /http:\S+/.exec(out)?.[0] ?? '';
+        await fetch(`${root}/healthz`);
+        await fetch(`${root}/api/me`, { headers: { authorization: 'Bearer almost-right' } });
+        await pool.query('alter table unwind.account rename column name to gone');
+        await fetch(`${root}/api/me`, { headers: { authorization: 'Bearer other' } });
+      },
+    });
+    expect(code).toBe(0);
+    expect(err).not.toContain('almost-right');
+    const lines = err
+      .trimEnd()
+      .split('\n')
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(lines).toMatchObject([
+      { level: 'info', event: 'request', route: '/healthz', status: 200, account: null },
+      {
+        level: 'warn',
+        event: 'warning',
+        message: expect.stringContaining('wrong access') as string,
+      },
+      { level: 'info', event: 'request', route: '/api/me', status: 401 },
+      { level: 'error', event: 'fault', message: expect.stringContaining('name') as string },
+      { level: 'info', event: 'request', route: '/api/me' },
+    ]);
+    expect(lines[3]?.requestId).toBe(lines[4]?.requestId);
+    expect(await start({}, '--log', 'xml')).toMatchObject({ code: 2 });
   });
 
   it('writes down who tried a wrong token, and when', async () => {

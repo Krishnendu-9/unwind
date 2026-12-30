@@ -2,7 +2,7 @@ import type pg from 'pg';
 
 /** Waits until this many connections to the database are waiting for a lock. */
 export async function waitUntilBlocked(pool: pg.Pool, connections = 1): Promise<void> {
-  const deadline = Date.now() + 10_000;
+  const deadline = Date.now() + 60_000;
   for (;;) {
     const { rowCount } = await pool.query(
       `select from pg_stat_activity

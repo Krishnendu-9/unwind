@@ -1,6 +1,8 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import pg, { type Pool, type PoolClient } from 'pg';
-import { loadSnapshot, sameColumns, UntrustedCodeError, type ReadLimits } from './loader.js';
+import { loadSnapshot } from './loader.js';
+import { sameColumns } from './loader/rows.js';
+import { UntrustedCodeError, type ReadLimits } from './loader/limits.js';
 import { asLockedOut, LockedOutError, Patience } from './patience.js';
 import { compareWithApproved, type Approved } from './planner/approval.js';
 import { InvalidAnswersError } from './planner/conflicts.js';
@@ -17,7 +19,7 @@ const LOCK_BATCH = 500;
 /** Answers by group id or item id. An answer for an item wins over the one for its group. */
 export type Answers = Readonly<Record<string, Answer>>;
 
-export interface ApplyOptions extends ReadLimits {
+export interface ApplyOptions extends Pick<ReadLimits, 'maxRows'> {
   /** Who is undoing the action. */
   actor?: string;
   answers?: Answers;
@@ -25,6 +27,8 @@ export interface ApplyOptions extends ReadLimits {
   lockTimeoutMs?: number;
   /** How long any one statement may take. */
   statementTimeoutMs?: number;
+  /** An undo that writes to more rows than this isn't carried out. */
+  maxRowsWritten?: number;
 }
 
 export type ApplyResult =
@@ -46,6 +50,8 @@ export type ApplyResult =
   /** Something that matters changed after the preview. Nothing was written. */
   | { status: 'stale'; plan: Plan }
   | { status: 'already_undone'; plan: Plan }
+  /** It would write to more rows than `maxRowsWritten`. Nothing was written. */
+  | { status: 'needs_second_person'; rows: number; plan: Plan }
   /** The database refused the undo. Nothing was written. */
   | { status: 'failed'; reason: string; plan: Plan };
 
@@ -120,7 +126,7 @@ async function attempt(
   options: ApplyOptions,
   deadline: number,
 ): Promise<Outcome> {
-  const { answers = {}, actor, statementTimeoutMs = 60_000 } = options;
+  const { answers = {}, actor, statementTimeoutMs = 60_000, maxRowsWritten = Infinity } = options;
   const began = performance.now();
   await tx.query(`select set_config('statement_timeout', $1, true)`, [String(statementTimeoutMs)]);
   const before = compareWithApproved(await loadSnapshot(tx, actionId, options), approved);
@@ -149,6 +155,11 @@ async function attempt(
   const { writes, deferConstraints } = writesToApply(snapshot, restored);
   if (writes.length === 0) {
     return { status: 'unchanged', plan: current };
+  }
+  // Each value is a write of its own, and a row can have several.
+  const rowsWritten = new Set(writes.map(({ table, pk }) => rowKey(table, pk))).size;
+  if (rowsWritten > maxRowsWritten) {
+    return { status: 'needs_second_person', rows: rowsWritten, plan: current };
   }
   // Reading ran none of it, but writing would.
   const written = [...new Set(writes.map(({ table }) => table))];

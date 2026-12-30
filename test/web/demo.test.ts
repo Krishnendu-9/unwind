@@ -40,7 +40,7 @@ afterAll(async () => {
 describe('the demo', () => {
   it('works for someone who only follows the steps on the page', async () => {
     const page = await browser.newPage();
-    page.setDefaultTimeout(10_000);
+    page.setDefaultTimeout(60_000);
     await page.goto(shopAddress);
     const row = async (name: string): Promise<string> =>
       page.getByRole('row').filter({ hasText: name }).first().innerText();
@@ -60,7 +60,7 @@ describe('the demo', () => {
       page.waitForEvent('popup'),
       page.getByRole('link', { name: 'Unwind' }).click(),
     ]);
-    undo.setDefaultTimeout(10_000);
+    undo.setDefaultTimeout(60_000);
     await undo.getByLabel('Access token').fill(await page.locator('code').innerText());
     await undo.getByRole('button', { name: 'Continue' }).click();
     await undo.getByRole('link', { name: 'Change the price of all games' }).click();
@@ -84,7 +84,7 @@ describe('the demo', () => {
 
   it('fits narrow and wide screens, also with very high prices', async () => {
     const page = await browser.newPage();
-    page.setDefaultTimeout(10_000);
+    page.setDefaultTimeout(60_000);
     await page.goto(shopAddress);
     await page.getByLabel('Times').fill('10000');
     await page.getByRole('button', { name: 'Change prices' }).click();
@@ -106,7 +106,7 @@ describe('the demo', () => {
 
   it('switches between light and dark, and remembers it', async () => {
     const page = await browser.newPage({ colorScheme: 'dark' });
-    page.setDefaultTimeout(10_000);
+    page.setDefaultTimeout(60_000);
     const background = (): Promise<string> =>
       page.evaluate<string>('getComputedStyle(document.documentElement).backgroundColor');
     await page.goto(shopAddress);
@@ -135,7 +135,7 @@ describe('the demo', () => {
 
   it('shows three rows of each table, and the others by scrolling', async () => {
     const page = await browser.newPage({ viewport: { width: 1536, height: 900 } });
-    page.setDefaultTimeout(10_000);
+    page.setDefaultTimeout(60_000);
     await page.goto(shopAddress);
     await page.getByRole('button', { name: 'Play the story for me' }).click();
     await page.getByRole('status').waitFor();
@@ -163,7 +163,7 @@ describe('the demo', () => {
 
   it('stays where it is after a button, and says in a popup what happened', async () => {
     const page = await browser.newPage({ viewport: { width: 1536, height: 700 } });
-    page.setDefaultTimeout(10_000);
+    page.setDefaultTimeout(60_000);
     await page.goto(shopAddress);
     const order = page.getByRole('button', { name: 'Order', exact: true });
     await order.scrollIntoViewIfNeeded();
@@ -207,7 +207,7 @@ describe('the demo', () => {
 
   it('points at the next step of the story', async () => {
     const page = await browser.newPage();
-    page.setDefaultTimeout(10_000);
+    page.setDefaultTimeout(60_000);
     await page.goto(shopAddress);
     const next = page.locator('[aria-current=step]');
     for (const [button, title] of [

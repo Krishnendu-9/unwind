@@ -1,4 +1,5 @@
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
+import { postgresImage } from '../support/postgres.js';
 import pg from 'pg';
 
 export interface Server {
@@ -14,7 +15,9 @@ export interface Server {
  * make every write look faster than it is.
  */
 export async function startServer(): Promise<Server> {
-  const container = await new PostgreSqlContainer('postgres:16').withCommand(['postgres']).start();
+  const container = await new PostgreSqlContainer(postgresImage('16'))
+    .withCommand(['postgres'])
+    .start();
   const admin = new pg.Pool({ connectionString: container.getConnectionUri() });
   const pools = [admin];
   const { rows } = await admin.query<{ fsync: string }>('show fsync');

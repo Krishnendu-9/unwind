@@ -8,7 +8,7 @@ import {
   verifyLog,
   type Seal,
 } from '@unwind/core';
-import { UsageError } from './args.js';
+import { noMore } from './args.js';
 import { EXIT, type Command } from './command.js';
 
 export const sealCommand: Command = {
@@ -85,7 +85,5 @@ async function readKept(file: string): Promise<Seal[]> {
 }
 
 function noArguments(args: readonly string[]): void {
-  if (args.length > 0) {
-    throw new UsageError(`Unexpected '${args.join(' ')}'`);
-  }
+  noMore(args);
 }

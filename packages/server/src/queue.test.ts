@@ -28,7 +28,7 @@ describe('Queue', () => {
   }
 
   it('runs a few at a time, the rest in turn, and refuses when too many wait', async () => {
-    const { started, add, finish } = start(new Queue(2, 2));
+    const { started, add, finish } = start(new Queue(2, 2, 2));
     const jobs = ['a', 'b', 'c', 'd'].map((name) => add(name));
     await expect(add('e')).rejects.toThrow(BusyError);
     expect(started).toEqual(['a', 'b']);
@@ -41,7 +41,7 @@ describe('Queue', () => {
   });
 
   it('goes on after a job that failed', async () => {
-    const queue = new Queue(1, 1);
+    const queue = new Queue(1, 1, 1);
     const { signal } = new AbortController();
     const failed = queue.run('a', signal, () => Promise.reject(new Error('no luck')));
     const next = queue.run('b', signal, () => Promise.resolve('fine'));
@@ -50,22 +50,36 @@ describe('Queue', () => {
     expect(await queue.run('c', signal, () => Promise.resolve('still fine'))).toBe('still fine');
   });
 
-  it('lets someone else go before a caller who already has one running', async () => {
-    const { started, add, finish } = start(new Queue(2, 10));
-    const jobs = [add('a1', 'a'), add('a2', 'a'), add('a3', 'a'), add('a4', 'a'), add('b1', 'b')];
-    await finish('a1');
-    expect(started).toEqual(['a1', 'a2', 'b1']);
-    // Nobody else is waiting now, so nothing has to stay empty.
-    await finish('a2');
-    await finish('b1');
-    expect(started).toEqual(['a1', 'a2', 'b1', 'a3', 'a4']);
-    await finish('a3');
-    await finish('a4');
+  it('never works on two for the same caller, so that there is a place for others', async () => {
+    const { started, add, finish } = start(new Queue(2, 10, 10));
+    const jobs = [add('a1', 'a'), add('a2', 'a'), add('a3', 'a')];
+    await turn();
+    expect(started).toEqual(['a1']);
+    // Doesn't have to wait, although two others came first.
+    jobs.push(add('b1', 'b'), add('b2', 'b'), add('c1', 'c'));
+    await turn();
+    expect(started).toEqual(['a1', 'b1']);
+    for (const name of ['b1', 'b2', 'c1', 'a1', 'a2', 'a3']) {
+      await finish(name);
+    }
+    expect(started).toEqual(['a1', 'b1', 'b2', 'c1', 'a2', 'a3']);
+    await Promise.all(jobs);
+  });
+
+  it('leaves room for others to wait too', async () => {
+    const { add, finish } = start(new Queue(1, 3, 2));
+    const jobs = [add('a1', 'a'), add('a2', 'a'), add('a3', 'a')];
+    await expect(add('a4', 'a')).rejects.toThrow(BusyError);
+    jobs.push(add('b1', 'b'));
+    await expect(add('c1', 'c')).rejects.toThrow(BusyError);
+    for (const name of ['a1', 'a2', 'a3', 'b1']) {
+      await finish(name);
+    }
     await Promise.all(jobs);
   });
 
   it('does not start work for someone who has left', async () => {
-    const { started, add, finish } = start(new Queue(1, 1));
+    const { started, add, finish } = start(new Queue(1, 1, 1));
     const first = add('a');
     const visitor = new AbortController();
     const left = add('b', 'b', visitor.signal);

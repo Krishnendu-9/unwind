@@ -174,6 +174,11 @@ export function describeResult(result: ApplyResult): ResultView {
       };
     case 'unchanged':
       return { ...view, message: `There was nothing to write for action ${id}. ${nothing}` };
+    case 'needs_second_person':
+      return {
+        ...view,
+        message: `This undo changes ${result.rows} ${result.rows === 1 ? 'row' : 'rows'}, so somebody else has to confirm it. ${nothing}`,
+      };
     case 'already_undone':
       return {
         ...view,

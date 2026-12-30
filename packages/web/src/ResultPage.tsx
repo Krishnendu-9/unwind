@@ -5,6 +5,7 @@ const TITLES: Record<ResultView['status'], string> = {
   applied: 'Done. The mistake was undone.',
   unchanged: 'Nothing was changed',
   stale: 'The undo did not happen',
+  needs_second_person: 'Waiting for a second person',
   already_undone: 'This was already undone',
   failed: 'The undo did not happen',
 };
@@ -15,6 +16,12 @@ export function ResultPage({ result }: { result: ResultView }): React.JSX.Elemen
     <>
       <Heading>{TITLES[status]}</Heading>
       <p>{message}</p>
+      {status === 'needs_second_person' && (
+        <p>
+          Ask someone else who may undo to open the same action within a day. They see the same
+          preview and your answers.
+        </p>
+      )}
       <Part title="What changed" lines={done} />
       <Part title="What you left as it was" lines={left} />
       <Part title={status === 'applied' ? 'Please check' : 'Why'} lines={info} />

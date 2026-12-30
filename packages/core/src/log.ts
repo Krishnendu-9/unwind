@@ -1,19 +1,18 @@
 import type { Pool, PoolClient } from 'pg';
+import { ActionNotFoundError, type ReadLimits } from './loader/limits.js';
 import {
-  ActionNotFoundError,
   areRefusalsMissing,
   loadChanges,
   loadErasures,
   loadRefusals,
-  type ReadLimits,
-} from './loader.js';
+} from './loader/log-entries.js';
 import { foldChanges, netChangedColumns } from './planner/fold.js';
 import { groupBy, showKey } from './planner/describe.js';
 import { formatTime, toText, type RenderOptions } from './planner/render.js';
 import type { ActionInfo, Refusal } from './planner/snapshot.js';
 import type { Cells, JsonText } from './planner/values.js';
 import { count, plain, REFUSALS_MISSING, showValue } from './planner/words.js';
-import { inTransaction } from './transaction.js';
+import { inTransaction, type TimeLimits } from './transaction.js';
 
 export interface ActionSummary extends ActionInfo {
   /**
@@ -43,6 +42,7 @@ export interface ActionFilter {
 export async function listActions(
   pool: Pool,
   { since, actor, before, limit = 20 }: ActionFilter = {},
+  limits: TimeLimits = {},
 ): Promise<ActionSummary[]> {
   return inTransaction(
     pool,
@@ -55,6 +55,7 @@ export async function listActions(
         [since ?? null, actor ?? null, before ?? null, limit],
       ),
     'isolation level repeatable read read only',
+    limits,
   );
 }
 
@@ -120,6 +121,7 @@ export async function getAction(
       return { ...summary, rows, erased, refusals, refusalsMissing };
     },
     'isolation level repeatable read read only',
+    limits,
   );
 }
 

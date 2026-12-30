@@ -385,10 +385,10 @@ describe('user', () => {
     const added = await unwind(['user', 'add', 'Asha Rao', '--role', 'operator']);
     expect(added).toMatchObject({ code: 0, err: '' });
     const token = /^ {2}([\w-]{43})$/m.exec(added.out)?.[1] ?? '';
-    expect(await findAccount(pool, token)).toEqual({ name: 'Asha Rao', role: 'operator' });
+    expect(await findAccount(pool, token)).toMatchObject({ name: 'Asha Rao', role: 'operator' });
 
     const list = await unwind(['user']);
-    expect(list.out).toMatch(/^Asha Rao +operator +added .+ by tester\n$/);
+    expect(list.out).toMatch(/^Asha Rao +operator +added .+ by tester, runs out .+\n$/);
     expect(list.out).not.toContain(token);
     const twice = await unwind(['user', 'add', 'asha rao', '--role', 'admin']);
     expect(twice.code).toBe(5);
@@ -399,8 +399,33 @@ describe('user', () => {
     expect((await unwind(['user', 'remove', 'Asha Rao'])).code).toBe(5);
   });
 
+  it('lets a token run out after 90 days unless told otherwise, and renews it', async () => {
+    const tokenIn = (out: string): string => /^ {2}([\w-]{43})$/m.exec(out)?.[1] ?? '';
+    const daysLeft = async (token: string): Promise<number | undefined> => {
+      const at = (await findAccount(pool, token))?.expiresAt;
+      return at == null ? undefined : Math.round((Date.parse(at) - Date.now()) / 86_400_000);
+    };
+    const added = await unwind(['user', 'add', 'Asha', '--role', 'viewer']);
+    expect(added.out).toContain('runs out in 90 days');
+    expect(await daysLeft(tokenIn(added.out))).toBe(90);
+
+    const renewed = await unwind(['user', 'renew', 'asha', '--days', '7']);
+    expect(renewed).toMatchObject({ code: 0, err: '' });
+    expect(await findAccount(pool, tokenIn(added.out))).toBeUndefined();
+    expect(await daysLeft(tokenIn(renewed.out))).toBe(7);
+
+    const forever = await unwind(['user', 'renew', 'Asha', '--days', 'never']);
+    expect(forever.out).toContain('never runs out');
+    expect(await findAccount(pool, tokenIn(forever.out))).toMatchObject({ expiresAt: null });
+    expect((await unwind(['user', 'renew', 'Ben'])).code).toBe(5);
+  });
+
   it.each([
     [['add']],
+    [['add', 'Asha', '--role', 'viewer', '--days', 'soon']],
+    [['renew']],
+    [['renew', 'Asha', '--role', 'admin']],
+    [['remove', 'Asha', '--days', '3']],
     [['add', 'Asha']],
     [['add', 'Asha', '--role', 'boss']],
     [['add', 'Asha', 'Rao', '--role', 'viewer']],

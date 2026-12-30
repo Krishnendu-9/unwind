@@ -78,3 +78,10 @@ export function parseKey(args: readonly string[]): string | Record<string, strin
   }
   return Object.fromEntries(pairs.map((pair) => [pair?.[1] ?? '', pair?.[2] ?? '']));
 }
+
+/** Refuses arguments that a command doesn't take. */
+export function noMore(args: readonly string[]): void {
+  if (args.length > 0) {
+    throw new UsageError(`Unexpected '${args.join(' ')}'`);
+  }
+}

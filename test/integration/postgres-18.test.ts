@@ -1,4 +1,5 @@
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import { postgresImage } from '../support/postgres.js';
 import {
   addRule,
   apply,
@@ -24,7 +25,7 @@ let pool: pg.Pool;
 let databases = 0;
 
 beforeAll(async () => {
-  container = await new PostgreSqlContainer('postgres:18')
+  container = await new PostgreSqlContainer(postgresImage('18'))
     .withCommand(['postgres', '-c', 'fsync=off'])
     .start();
   admin = new pg.Client({ connectionString: container.getConnectionUri() });

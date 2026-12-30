@@ -19,17 +19,25 @@ export async function loadTableFacts(
        select confrelid from pg_constraint where contype = 'f' and conrelid in (select oid from named)
        union
        select conrelid from pg_constraint where contype = 'f' and confrelid in (select oid from named)
+     ),
+     -- Asked once for all tables. Most databases have no such code, and asking for each table takes
+     -- longer than everything else here together.
+     suspicious as materialized (
+       select exists (
+         select from unwind.foreign_code(array(select unwind.qualified_name(oid) from wanted)) f
+         where not f.trusted
+       ) as found
      )
      select jsonb_build_object(
        'name', unwind.qualified_name(w.oid),
        'schemaVersion', t.schema_version,
        'drift', d.problem,
        'hidesRows', not unwind.sees_all_rows(w.oid),
-       'foreignCode', (
+       'foreignCode', case when not (select found from suspicious) then '[]' else (
          select coalesce(jsonb_agg(jsonb_build_object(
            'name', f.name, 'owner', f.owner, 'onRead', f.on_read) order by f.name), '[]')
          from unwind.foreign_code(array[unwind.qualified_name(w.oid)]) f where not f.trusted
-       ),
+       ) end,
        'pk', coalesce(to_jsonb(unwind.primary_key(w.oid)), '[]'),
        'columns', (
          select coalesce(jsonb_agg(jsonb_build_object(

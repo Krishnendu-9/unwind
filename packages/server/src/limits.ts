@@ -46,14 +46,10 @@ export class Limiter {
     return entry.attempts;
   }
 
-  /** Forgets one attempt that turned out to be fine. */
-  takeBack(caller: string): void {
-    const entry = this.#callers.get(caller);
-    if (entry && entry.attempts > 1) {
-      entry.attempts -= 1;
-    } else {
-      this.#callers.delete(caller);
-    }
+  /** How many attempts are left before the caller has to wait. */
+  left(caller: string): number {
+    this.#forgetOld();
+    return Math.max(0, this.#limit - (this.#callers.get(caller)?.attempts ?? 0));
   }
 
   #forgetOld(): void {
@@ -70,6 +66,76 @@ export class Limiter {
     for (const caller of this.#callers.keys()) {
       this.#callers.delete(caller);
       return;
+    }
+  }
+}
+
+/** What came of a try. `mistakes` counts this one too, if it was one. */
+export type Outcome<T> =
+  | { status: 'done'; result: T; mistakes: number }
+  | { status: 'too many mistakes'; secondsToWait: number }
+  | { status: 'too many waiting' };
+
+/**
+ * Limits mistakes rather than tries. Nobody knows yet whether a try that is under way is one, so a
+ * caller only gets as many at the same moment as there could still be mistakes. The others wait for
+ * those to end. That way many guesses at once don't get around the limit, and many people with one
+ * address who arrive together don't look like a guesser.
+ */
+export class Tries {
+  readonly #mistakes: Limiter;
+  readonly #maxWaiting: number;
+  readonly #callers = new Map<string, { running: number; waiting: (() => void)[] }>();
+
+  constructor(mistakes: Limiter, maxWaiting: number) {
+    this.#mistakes = mistakes;
+    this.#maxWaiting = maxWaiting;
+  }
+
+  /** Callers with a try that hasn't ended. */
+  get size(): number {
+    return this.#callers.size;
+  }
+
+  /** `isMistake` looks at the result. If `work` fails, nobody knows, and so it doesn't count. */
+  async run<T>(
+    caller: string,
+    work: () => Promise<T>,
+    isMistake: (result: T) => boolean,
+  ): Promise<Outcome<T>> {
+    for (;;) {
+      const secondsToWait = this.#mistakes.secondsToWait(caller);
+      if (secondsToWait > 0) {
+        return { status: 'too many mistakes', secondsToWait };
+      }
+      const others = this.#callers.get(caller);
+      if (!others || others.running < this.#mistakes.left(caller)) {
+        break;
+      }
+      if (others.waiting.length >= this.#maxWaiting) {
+        return { status: 'too many waiting' };
+      }
+      // Then everything is looked at again, because someone else may have been faster.
+      await new Promise<void>((resolve) => others.waiting.push(resolve));
+    }
+    const tries = this.#callers.get(caller) ?? { running: 0, waiting: [] };
+    this.#callers.set(caller, tries);
+    tries.running += 1;
+    try {
+      const result = await work();
+      return {
+        status: 'done',
+        result,
+        mistakes: isMistake(result) ? this.#mistakes.count(caller) : 0,
+      };
+    } finally {
+      tries.running -= 1;
+      if (tries.running === 0) {
+        this.#callers.delete(caller);
+      }
+      for (const goOn of tries.waiting.splice(0)) {
+        goOn();
+      }
     }
   }
 }

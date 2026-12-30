@@ -71,3 +71,7 @@ export async function confirm(
   }
   return undefined;
 }
+
+export function counted(n: number, one: string, many = `${one}s`): string {
+  return `${n} ${n === 1 ? one : many}`;
+}

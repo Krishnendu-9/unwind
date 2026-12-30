@@ -3,7 +3,18 @@ import type { Account, Answer, PreviewView, ResultView, StoredRule } from '@unwi
 // What goes over the wire. The page uses these types too, so this file has no code.
 
 /** Who the access token belongs to. */
-export type Me = Account;
+export interface Me extends Account {
+  /** When the access token runs out, or null if it never does. */
+  expiresAt: string | null;
+}
+
+export interface PreviewResponse extends PreviewView {
+  /**
+   * Somebody asked for exactly this undo, and somebody else has to confirm it. That is done by
+   * approving this preview with the same answers.
+   */
+  request: { by: string; at: string; own: boolean; answers: Record<string, Answer> } | null;
+}
 
 export interface ActionLine {
   id: number;
@@ -38,7 +49,7 @@ export interface ApplyRequest {
 export interface ApplyResponse {
   result: ResultView;
   /** The new preview, if something changed after the one that was approved. */
-  preview?: PreviewView;
+  preview?: PreviewResponse;
 }
 
 export interface RuleList {
@@ -47,4 +58,6 @@ export interface RuleList {
 
 export interface ErrorResponse {
   error: string;
+  /** To find the reason in the log of the server, if that is where it is. */
+  requestId?: string;
 }

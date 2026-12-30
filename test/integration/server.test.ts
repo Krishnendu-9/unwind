@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import type { ServerResponse } from 'node:http';
 import { addAccount, addRule, track, type PreviewView, type ResultView } from '@unwind/core';
 import { createServer, type ActionList } from '@unwind/server';
-import type pg from 'pg';
+import pg from 'pg';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act as runSql, placeOrder } from '../support/actions.js';
 import { createTestDatabase, type TestDatabase } from '../support/database.js';
@@ -12,7 +12,7 @@ import { connectAs, createDemoShop } from '../support/demo.js';
 
 type Server = Awaited<ReturnType<typeof createServer>>;
 
-const token = randomUUID();
+const token: string = randomUUID();
 let shop: TestDatabase;
 let pool: pg.Pool;
 let server: Server;
@@ -90,6 +90,19 @@ async function wrongPrice(): Promise<number> {
   return id;
 }
 
+const SLEEPING = `from pg_stat_activity
+  where datname = current_database() and wait_event = 'PgSleep'`;
+
+/** From now on, whoever plans anything has to wait this long in the middle of it. */
+const makeSlow = async (seconds: number): Promise<void> => {
+  await pool.query(`create or replace function unwind.sees_all_rows(p_oid oid) returns boolean
+    language plpgsql as $$ begin perform pg_sleep(${seconds}); return true; end $$`);
+};
+const countSleeping = async (): Promise<number> =>
+  (await pool.query(`select ${SLEEPING}`)).rows.length;
+/** Much shorter than the previews below take, and long enough for a busy computer. */
+const soon = { timeout: 20_000 };
+
 describe('who gets in', () => {
   it('refuses every API path without the right token, and says nothing about the database', async () => {
     const id = await wrongPrice();
@@ -108,7 +121,7 @@ describe('who gets in', () => {
         const reply = await call(method, url, method === 'POST' ? {} : undefined, authorization);
         expect(reply, `${method} ${url} with '${authorization}'`).toEqual({
           status: 401,
-          body: { error: 'The access token is missing or wrong.' },
+          body: { error: 'This access token is not right.' },
         });
       }
     }
@@ -247,7 +260,7 @@ describe('too many requests', () => {
     });
   });
 
-  it('slows down whoever has the token too', async () => {
+  it('slows down whoever has the token too, from wherever it is used', async () => {
     await listen({}, async (ask, reports) => {
       const replies = [];
       for (let n = 0; n < 301; n++) {
@@ -255,11 +268,33 @@ describe('too many requests', () => {
       }
       expect(replies.slice(0, 300).every((status) => status === 200)).toBe(true);
       expect(replies[300]).toBe(429);
-      expect((await ask('192.0.2.1', right)).json<{ error: string }>().error).toContain(
-        'Too many requests',
-      );
-      expect((await ask('192.0.2.2', right)).statusCode).toBe(200);
+      for (const address of ['192.0.2.1', '192.0.2.2']) {
+        const reply = await ask(address, right);
+        expect(reply.statusCode).toBe(429);
+        expect(reply.json<{ error: string }>().error).toContain(
+          'Too many requests from this account',
+        );
+      }
+      // Somebody else in the same office can go on.
+      const other = await addAccount(pool, { name: 'ben', role: 'viewer' });
+      expect((await ask('192.0.2.1', `Bearer ${other}`)).statusCode).toBe(200);
       expect(reports).toEqual([]);
+    });
+  });
+
+  it('slows down an address with many accounts', async () => {
+    const people = await Promise.all(
+      Array.from({ length: 5 }, (_, n) => addAccount(pool, { name: `p${n}`, role: 'viewer' })),
+    );
+    await listen({}, async (ask) => {
+      const statuses: number[] = [];
+      for (let n = 0; n < 1_201; n++) {
+        const reply = await ask('192.0.2.1', `Bearer ${people[n % people.length] ?? ''}`);
+        statuses.push(reply.statusCode);
+      }
+      expect(new Set(statuses.slice(0, 1_200))).toEqual(new Set([200]));
+      expect(statuses.at(-1)).toBe(429);
+      expect((await ask('192.0.2.2', right)).statusCode).toBe(200);
     });
   });
 
@@ -270,40 +305,58 @@ describe('too many requests', () => {
 
 describe('large previews', () => {
   // The request is only sent once something waits for the answer, which `await` does here.
-  const previewOf = async (id: number, remoteAddress = '192.0.2.1'): Promise<LightReply> =>
+  const previewOf = async (id: number, secret = token): Promise<LightReply> =>
     await server.inject({
       method: 'POST',
       url: `/api/actions/${id}/plan`,
-      remoteAddress,
-      headers: { authorization: `Bearer ${token}` },
+      headers: { authorization: `Bearer ${secret}` },
     });
   type LightReply = Awaited<ReturnType<Server['inject']>>;
 
-  /** Keeps every preview waiting for as long as `during` runs. */
-  async function whileLocked(during: () => Promise<void>): Promise<void> {
+  /** Each of these can have one preview worked on and five more waiting. */
+  let people: string[];
+  beforeEach(async () => {
+    people = await Promise.all(
+      Array.from({ length: 5 }, (_, n) => addAccount(pool, { name: `p${n}`, role: 'viewer' })),
+    );
+  });
+  const crowd = (id: number, size: number): Promise<LightReply>[] =>
+    Array.from({ length: size }, (_, n) => previewOf(id, people[n % people.length]));
+
+  /** Asks for the same accounts later, so by then everyone who came before is in the queue. */
+  const allArrived = async (): Promise<void> => {
+    for (const secret of [token, ...people]) {
+      expect((await call('GET', '/api/me', undefined, `Bearer ${secret}`)).status).toBe(200);
+    }
+  };
+
+  /**
+   * Keeps every preview waiting for as long as `during` runs. They ask again and again instead of
+   * waiting for a lock, because previews give up on a lock after 5 seconds, and a busy computer can
+   * need longer than that for the rest of the test.
+   */
+  async function whileHeldUp(during: () => Promise<void>): Promise<void> {
+    await pool.query(`create or replace function unwind.sees_all_rows(p_oid oid) returns boolean
+      language plpgsql as $$ begin
+        while not pg_try_advisory_xact_lock_shared(42) loop perform pg_sleep(0.05); end loop;
+        return true;
+      end $$`);
     const other = await pool.connect();
     try {
-      await other.query('begin; lock table products in access exclusive mode');
+      await other.query('select pg_advisory_lock(42)');
       await during();
     } finally {
-      await other.query('rollback');
+      await other.query('select pg_advisory_unlock(42)');
       other.release();
     }
-  }
-
-  /** How many previews are being worked on, which means here that they wait for the locked table. */
-  async function countLocked(): Promise<number> {
-    const { rows } = await pool.query(
-      "select from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'",
-    );
-    return rows.length;
   }
 
   it('wait for each other, and nobody else has to wait for them', async () => {
     const id = await wrongPrice();
     let waiting: Promise<LightReply>[] = [];
-    await whileLocked(async () => {
-      waiting = Array.from({ length: 22 }, () => previewOf(id));
+    await whileHeldUp(async () => {
+      waiting = crowd(id, 22);
+      await allArrived();
       const extra = await previewOf(id);
       expect(extra.statusCode).toBe(429);
       expect(extra.json<{ error: string }>().error).toContain('Try again in a few seconds');
@@ -315,7 +368,7 @@ describe('large previews', () => {
 
       expect((await call('GET', '/api/actions')).status).toBe(200);
       expect((await call('GET', '/api/rules')).status).toBe(200);
-      expect(await countLocked()).toBeLessThanOrEqual(2);
+      expect(await countSleeping()).toBeLessThanOrEqual(2);
     });
     for (const reply of await Promise.all(waiting)) {
       expect(reply.statusCode).toBe(200);
@@ -328,10 +381,10 @@ describe('large previews', () => {
     const address = await server.listen({ port: 0, host: '127.0.0.1' });
     const visitor = new AbortController();
     let waiting: Promise<LightReply>[] = [];
-    await whileLocked(async () => {
+    await whileHeldUp(async () => {
       // Two that are being worked on, the visitor in the queue, and 19 others behind them.
-      waiting = [previewOf(id), previewOf(id)];
-      await expect.poll(countLocked).toBe(2);
+      waiting = crowd(id, 2);
+      await expect.poll(countSleeping, soon).toBe(2);
       const arrived = once(server.server, 'request');
       const left = fetch(`${address}/api/actions/${id}/plan`, {
         method: 'POST',
@@ -339,9 +392,9 @@ describe('large previews', () => {
         signal: visitor.signal,
       });
       const [, answer] = (await arrived) as [unknown, ServerResponse];
-      // Asks for the same account after the visitor did, so by now the visitor is in the queue.
-      expect((await call('GET', '/api/me')).status).toBe(200);
-      waiting.push(...Array.from({ length: 19 }, () => previewOf(id)));
+      await allArrived();
+      waiting.push(...crowd(id, 19));
+      await allArrived();
       expect((await previewOf(id)).statusCode).toBe(429);
       const gone = once(answer, 'close');
       visitor.abort();
@@ -349,19 +402,45 @@ describe('large previews', () => {
       await gone;
       // Now there is one place again, and only one.
       waiting.push(previewOf(id));
+      await allArrived();
       expect((await previewOf(id)).statusCode).toBe(429);
     });
     const replies = await Promise.all(waiting);
     expect(replies.map(({ statusCode }) => statusCode)).toEqual(replies.map(() => 200));
   });
 
+  it('of one account leave a place for everybody else', async () => {
+    const id = await wrongPrice();
+    const view = await preview(id);
+    const [viewer] = people;
+    let waiting: Promise<LightReply>[] = [];
+    await whileHeldUp(async () => {
+      waiting = Array.from({ length: 6 }, () => previewOf(id, viewer));
+      await allArrived();
+      expect((await previewOf(id, viewer)).statusCode).toBe(429);
+      await expect.poll(countSleeping, soon).toBe(1);
+      // Whoever comes from now on isn't held up. The first one still is, and five more wait for it.
+      await makeSlow(0);
+      expect((await applyIt(id, approval(view))).status).toBe(200);
+      await expect.poll(countSleeping, soon).toBe(1);
+    });
+    for (const reply of await Promise.all(waiting)) {
+      expect(reply.statusCode).toBe(200);
+    }
+  });
+
   it('give up if a table stays locked, so that they cannot block the others forever', async () => {
     const id = await wrongPrice();
-    await whileLocked(async () => {
+    const other = await pool.connect();
+    try {
+      await other.query('begin; lock table products in access exclusive mode');
       const reply = await previewOf(id);
       expect(reply.statusCode).toBe(503);
       expect(reply.json<{ error: string }>().error).toContain('is locked by something else');
-    });
+    } finally {
+      await other.query('rollback');
+      other.release();
+    }
     expect((await previewOf(id)).statusCode).toBe(200);
   });
 
@@ -388,6 +467,91 @@ describe('large previews', () => {
       await small.close();
     }
     expect(await prices()).toEqual([99, 99]);
+  });
+});
+
+describe('a preview that takes long', () => {
+  const send = (path: string, signal?: AbortSignal, body?: object): Promise<Response> =>
+    fetch(path, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        ...(body && { 'content-type': 'application/json' }),
+      },
+      ...(signal && { signal }),
+      ...(body && { body: JSON.stringify(body) }),
+    });
+
+  it('stops in the database as soon as the caller leaves', async () => {
+    const id = await wrongPrice();
+    const address = await server.listen({ port: 0, host: '127.0.0.1' });
+    await makeSlow(60);
+    const visitor = new AbortController();
+    const left = send(`${address}/api/actions/${id}/plan`, visitor.signal);
+    const gone = expect(left).rejects.toThrow('aborted');
+    await expect.poll(countSleeping, soon).toBe(1);
+    visitor.abort();
+    await gone;
+    await expect.poll(countSleeping, soon).toBe(0);
+  });
+
+  it('is given up after a while, and says so', async () => {
+    const id = await wrongPrice();
+    const faults: Error[] = [];
+    const other = await createServer(pool, {
+      webRoot: 'packages/web',
+      previewSeconds: 1,
+      onError: (error) => faults.push(error),
+    });
+    await makeSlow(60);
+    try {
+      for (const [method, path] of [
+        ['POST', '/plan'],
+        ['GET', ''],
+      ] as const) {
+        if (method === 'GET') {
+          // Looking at an action doesn't read the tables, so something else has to be slow.
+          await pool.query(`alter table unwind.erasure rename to erasure_fast;
+            create view unwind.erasure as select e.* from unwind.erasure_fast e, pg_sleep(60)`);
+        }
+        const reply = await other.inject({
+          method,
+          url: `/api/actions/${id}${path}`,
+          headers: { authorization: `Bearer ${token}` },
+        });
+        expect(reply.statusCode, path).toBe(503);
+        expect(reply.json<{ error: string }>().error).toContain('took longer than 1 second');
+        await expect.poll(countSleeping, soon).toBe(0);
+      }
+      expect(faults).toHaveLength(2);
+    } finally {
+      await other.close();
+    }
+  });
+
+  it('does not take the server down if the database ends the connection', async () => {
+    const id = await wrongPrice();
+    await makeSlow(60);
+    const reply = call('POST', `/api/actions/${id}/plan`);
+    await expect.poll(countSleeping, soon).toBe(1);
+    await pool.query(`select pg_terminate_backend(pid) ${SLEEPING}`);
+    expect((await reply).status).toBe(503);
+    expect((await call('GET', '/api/me')).status).toBe(200);
+  });
+
+  it('is not like an undo, which is finished even if the caller leaves', async () => {
+    const id = await wrongPrice();
+    const view = await preview(id);
+    const address = await server.listen({ port: 0, host: '127.0.0.1' });
+    await makeSlow(0.5);
+    const visitor = new AbortController();
+    const body = approval(view);
+    const left = send(`${address}/api/actions/${id}/apply`, visitor.signal, body);
+    const gone = expect(left).rejects.toThrow('aborted');
+    await expect.poll(countSleeping, soon).toBe(1);
+    visitor.abort();
+    await gone;
+    await expect.poll(prices, soon).toEqual([10, 20]);
   });
 });
 
@@ -684,6 +848,71 @@ describe('rules', () => {
 });
 
 describe('a database that is not ready', () => {
+  it.each([
+    ['it cannot be reached', (url: URL): unknown => (url.port = '1')],
+    ['the password is wrong', (url: URL): unknown => (url.password = 'wrong')],
+    ['the database is missing', (url: URL): unknown => (url.pathname = '/missing')],
+  ])('tells strangers nothing about it, and the log everything: %s', async (_why, change) => {
+    const url = new URL(shop.url);
+    change(url);
+    const broken = new pg.Pool({ connectionString: url.href });
+    const faults: Error[] = [];
+    const other = await createServer(broken, {
+      webRoot: 'packages/web',
+      onError: (error) => faults.push(error),
+    });
+    try {
+      const reply = await other.inject({
+        url: '/api/me',
+        headers: { authorization: 'Bearer made-up' },
+      });
+      expect(reply.statusCode).toBe(503);
+      expect(reply.json()).toEqual({
+        error: 'The database is not available right now. The log of the server says why.',
+        requestId: reply.headers['x-request-id'],
+      });
+      expect(faults).toHaveLength(1);
+    } finally {
+      await other.close();
+      await broken.end();
+    }
+  });
+
+  it('does not blame a stranger for what is wrong in the database, or quote it', async () => {
+    await pool.query('alter table unwind.account rename column name to gone');
+    const { status, body } = await call('GET', '/api/me', undefined, 'Bearer made-up');
+    expect(status).toBe(503);
+    expect(body.error).toBe(
+      'The database is not available right now. The log of the server says why.',
+    );
+  });
+
+  it('explains a missing right to someone who is signed in, and not to a stranger', async () => {
+    await pool.query(await readFile('demo/roles.sql', 'utf8'));
+    const id = await wrongPrice();
+    await pool.query('revoke select on products from unwind_web');
+    const limited = connectAs(shop, 'unwind_web');
+    const other = await createServer(limited, { webRoot: 'packages/web' });
+    const ask = async (secret: string): Promise<string> =>
+      (
+        await other.inject({
+          method: 'POST',
+          url: `/api/actions/${id}/plan`,
+          headers: { authorization: `Bearer ${secret}` },
+        })
+      ).body;
+    try {
+      expect(await ask(token)).toContain('permission denied for table products');
+      await pool.query(
+        'revoke execute on function unwind.find_account(bytea) from unwind_operator',
+      );
+      expect(await ask(token)).toContain('The database is not available right now');
+    } finally {
+      await other.close();
+      await limited.end();
+    }
+  });
+
   it('says what to do', async () => {
     const empty = await createTestDatabase();
     const other = await createServer(empty.pool, { webRoot: 'packages/web' });

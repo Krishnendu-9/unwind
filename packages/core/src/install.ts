@@ -8,6 +8,9 @@ const SQL_DIR = new URL('../sql/', import.meta.url);
 
 const INSUFFICIENT_PRIVILEGE = '42501';
 
+/** A database that needs longer than this for a small question isn't ready. */
+const READY_TIMEOUT_MS = 3_000;
+
 export interface InstallResult {
   /** Migration files applied by this call. Empty if everything was already in place. */
   applied: string[];
@@ -48,6 +51,21 @@ export async function findPendingMigrations(tx: PoolClient): Promise<'none' | 's
     return 'all';
   }
   return (await listMissingMigrations(tx)).length > 0 ? 'some' : 'none';
+}
+
+/** Throws if the database can't be reached, or lacks something that this version of Unwind needs. */
+export async function checkReady(pool: Pool): Promise<void> {
+  const missing = await inTransaction(
+    pool,
+    findPendingMigrations,
+    'isolation level repeatable read read only',
+    { statementTimeoutMs: READY_TIMEOUT_MS },
+  );
+  if (missing !== 'none') {
+    throw new Error(
+      'Unwind is not installed in this database, or not up to date. Run: unwind init',
+    );
+  }
 }
 
 async function listMissingMigrations(tx: PoolClient): Promise<string[]> {

@@ -5,6 +5,7 @@ import { printable } from './planner/words.js';
 const MISSING = ['3F000', '42P01', '42883', '42703'];
 
 const LOCK_NOT_AVAILABLE = '55P03';
+const QUERY_CANCELED = '57014';
 
 /** Says in one line what went wrong. Never includes the connection string. */
 export function describeError(error: unknown): string {
@@ -19,6 +20,9 @@ export function describeError(error: unknown): string {
     }
     if (error.code === LOCK_NOT_AVAILABLE) {
       return 'A table is locked by something else, such as a migration. Nothing was changed. Try again in a moment.';
+    }
+    if (error.code === QUERY_CANCELED) {
+      return 'This took too long, so the database stopped it. Nothing was changed.';
     }
     if (error.constraint === 'account_name') {
       return 'There is already an account with this name.';

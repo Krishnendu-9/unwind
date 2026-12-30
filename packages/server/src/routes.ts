@@ -2,25 +2,41 @@ import {
   addRule,
   apply,
   approveRule,
+  confirmUndoRequest,
   describeAction,
   describePlan,
   describeResult,
+  findUndoRequest,
   getAction,
   listActions,
   listRules,
   plan,
+  planApproved,
   rejectRule,
+  requestUndo,
   type ActionSummary,
+  type Answers,
   type NewRule,
   type Plan,
   type PreviewView,
   type ReadLimits,
+  type TimeLimits,
 } from '@unwind/core';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
-import type { ActionLine, ActionList, ApplyRequest, ApplyResponse, Me, RuleList } from './api.js';
+import type {
+  ActionLine,
+  ActionList,
+  ApplyRequest,
+  ApplyResponse,
+  Me,
+  PreviewResponse,
+  RuleList,
+} from './api.js';
 import { accountOf, needs } from './guard.js';
-import { Queue } from './queue.js';
+import { TooSlowError } from './errors.js';
+import type { Metrics } from './metrics.js';
+import { CallerLeftError, type Queue } from './queue.js';
 
 /** Rows listed under one line of a preview. The line says how many there are. */
 const MAX_ROWS = 200;
@@ -28,10 +44,6 @@ const PAGE = 50;
 
 /** An approval names every row that was asked about, so it can be large. */
 const MAX_APPROVAL = 32 * 1024 * 1024;
-
-/** Previews and undos at the same time. More wouldn't be faster, but would need more memory. */
-const AT_ONCE = 2;
-const MAX_WAITING = 20;
 
 // Numbers in an address arrive as text.
 const id = { type: 'string', pattern: '^[1-9]\\d{0,8}$' };
@@ -90,36 +102,74 @@ const newRule = {
 const mayUndo = needs('operator', 'Undoing');
 const mayManageRules = needs('admin', 'Managing rules');
 
+export interface RouteOptions {
+  maxRows: number;
+  previewSeconds: number;
+  secondPersonOver: number;
+  /** For everything that reads all rows of an action. */
+  queue: Queue;
+  metrics: Metrics;
+}
+
 /** Every address of the API. The guard has already found out who is asking. */
-export function addRoutes(api: FastifyInstance, pool: Pool, limits: ReadLimits): void {
-  const queue = new Queue(AT_ONCE, MAX_WAITING);
+export function addRoutes(
+  api: FastifyInstance,
+  pool: Pool,
+  { maxRows, previewSeconds, secondPersonOver, queue, metrics }: RouteOptions,
+): void {
+  // The database's own limit, in case it can't be told to stop. A little longer, because the server
+  // has a better explanation.
+  const statementTimeoutMs = (previewSeconds + 1) * 1000;
   /** For everything that reads all rows of an action. The rest never waits for it. */
   const inTurn = <T>(
     request: FastifyRequest,
     reply: FastifyReply,
-    work: () => Promise<T>,
+    work: (signal: AbortSignal) => Promise<T>,
   ): Promise<T> => {
     const left = new AbortController();
     // Also comes after the answer was sent, when it makes no difference any more.
     reply.raw.once('close', () => {
-      left.abort();
+      left.abort(new CallerLeftError());
     });
-    return queue.run(accountOf(request).name, left.signal, work);
+    return queue.run(accountOf(request).name, left.signal, () => work(left.signal));
   };
+  /** For what only reads. It is stopped if it takes too long, or if nobody waits for it any more. */
+  const readInTurn = <T>(
+    request: FastifyRequest,
+    reply: FastifyReply,
+    read: (limits: ReadLimits) => Promise<T>,
+  ): Promise<T> =>
+    inTurn(request, reply, async (left) => {
+      // Starts now, because waiting for a turn doesn't keep anybody else waiting.
+      const tooSlow = new AbortController();
+      const timer = setTimeout(() => {
+        tooSlow.abort(new TooSlowError(previewSeconds));
+      }, previewSeconds * 1000);
+      try {
+        const signal = AbortSignal.any([left, tooSlow.signal]);
+        return await read({ maxRows, statementTimeoutMs, signal });
+      } finally {
+        clearTimeout(timer);
+      }
+    });
 
-  api.get('/me', async (request): Promise<Me> => Promise.resolve(accountOf(request)));
+  api.get('/me', async (request): Promise<Me> => {
+    const { name: own, role, expiresAt } = accountOf(request);
+    return Promise.resolve({ name: own, role, expiresAt });
+  });
 
   api.get<{ Querystring: { before?: string; limit?: string; actor?: string } }>(
     '/actions',
     { schema: { querystring: listQuery } },
     async ({ query }): Promise<ActionList> => {
       const limit = Number(query.limit ?? PAGE);
-      const found = await listActions(pool, {
+      const filter = {
         // One more, to know whether there are others.
         limit: limit + 1,
         ...(query.before === undefined ? {} : { before: Number(query.before) }),
         ...(query.actor === undefined ? {} : { actor: query.actor }),
-      });
+      };
+      const found = await listActions(pool, filter, { statementTimeoutMs });
       return { actions: found.slice(0, limit).map(toLine), more: found.length > limit };
     },
   );
@@ -128,15 +178,15 @@ export function addRoutes(api: FastifyInstance, pool: Pool, limits: ReadLimits):
     '/actions/:id',
     { schema: { params: oneId } },
     async (request, reply) =>
-      inTurn(request, reply, () => getAction(pool, Number(request.params.id), limits)),
+      readInTurn(request, reply, (limits) => getAction(pool, Number(request.params.id), limits)),
   );
 
   api.post<{ Params: { id: string } }>(
     '/actions/:id/plan',
     { schema: { params: oneId } },
     async (request, reply) =>
-      inTurn(request, reply, async () =>
-        describe(pool, await plan(pool, Number(request.params.id), limits)),
+      readInTurn(request, reply, (limits) =>
+        preview(pool, Number(request.params.id), accountOf(request).name, limits),
       ),
   );
 
@@ -144,20 +194,50 @@ export function addRoutes(api: FastifyInstance, pool: Pool, limits: ReadLimits):
     '/actions/:id/apply',
     { onRequest: mayUndo, bodyLimit: MAX_APPROVAL, schema: { params: oneId, body: applyBody } },
     async (request, reply): Promise<ApplyResponse> =>
+      // Isn't stopped if the caller leaves, because then nobody would know what became of it.
       inTurn(request, reply, async () => {
         const { fingerprint, items, answers = {} } = request.body;
-        const result = await apply(
-          pool,
-          Number(request.params.id),
-          { fingerprint, items: items.map((item) => ({ id: item })) },
-          { answers, actor: accountOf(request).name, ...limits },
-        );
+        const actionId = Number(request.params.id);
+        const { name: actor } = accountOf(request);
+        const approved = { fingerprint, items: items.map((item) => ({ id: item })) };
+        const asked = await findUndoRequest(pool, actionId);
+        const confirms =
+          asked !== undefined &&
+          asked.requestedBy !== actor &&
+          asked.approved.fingerprint === fingerprint &&
+          sameAnswers(asked.answers, answers, items) &&
+          (await confirmUndoRequest(pool, asked, actor));
+        // What is carried out is what the first person approved. The second one saw the same.
+        const result = await apply(pool, actionId, confirms ? asked.approved : approved, {
+          answers,
+          actor,
+          maxRows,
+          ...(confirms ? {} : { maxRowsWritten: secondPersonOver }),
+        });
+        if (result.status === 'needs_second_person') {
+          await requestUndo(pool, actionId, approved, { answers, by: actor });
+          metrics.undos.add({ result: result.status });
+          void reply.code(202);
+          return { result: describeResult(result) };
+        }
+        metrics.undos.add({ result: result.status });
         if (result.status !== 'applied' && result.status !== 'unchanged') {
           void reply.code(409);
         }
+        const view = describeResult(result);
         return {
-          result: describeResult(result),
-          ...(result.status === 'stale' ? { preview: await describe(pool, result.plan) } : {}),
+          result: confirms
+            ? {
+                ...view,
+                info: [
+                  ...view.info,
+                  `Asked for by ${asked.requestedBy}, and confirmed by ${actor}`,
+                ],
+              }
+            : view,
+          ...(result.status === 'stale'
+            ? { preview: { ...(await describe(pool, result.plan)), request: null } }
+            : {}),
         };
       }),
   );
@@ -201,6 +281,45 @@ function toLine(action: ActionSummary): ActionLine {
   return { id: actionId, label, actor, dbUser, at, source, ...describeAction(action) };
 }
 
-function describe(pool: Pool, undo: Plan): Promise<PreviewView> {
-  return describePlan(pool, undo, { maxRows: MAX_ROWS });
+/** The preview of what somebody else asked for, if that still counts, or else a new one. */
+async function preview(
+  pool: Pool,
+  actionId: number,
+  account: string,
+  limits: ReadLimits,
+): Promise<PreviewResponse> {
+  const asked = await findUndoRequest(pool, actionId);
+  if (!asked) {
+    const undo = await plan(pool, actionId, limits);
+    return { ...(await describe(pool, undo, limits)), request: null };
+  }
+  const { approved, plan: undo } = await planApproved(pool, actionId, asked.approved, limits);
+  const { requestedBy: by, at, answers } = asked;
+  return {
+    ...(await describe(pool, undo, limits)),
+    request: approved ? { by, at, own: by === account, answers } : null,
+  };
+}
+
+/**
+ * Whether two people decided the same. Leaving something alone is the same as not answering, except
+ * for a single row: its answer wins over the one for its question. If in doubt, they differ, and
+ * then the second one only makes a new request.
+ */
+function sameAnswers(a: Answers, b: Answers, items: readonly string[]): boolean {
+  const rows = new Set(items);
+  const decisions = (answers: Answers): string => {
+    const given = Object.entries(answers);
+    const wholeQuestion = given.some(([id, answer]) => answer === 'restore' && !rows.has(id));
+    return JSON.stringify(
+      given
+        .filter(([id, answer]) => answer === 'restore' || (wholeQuestion && rows.has(id)))
+        .sort(([one], [other]) => (one < other ? -1 : 1)),
+    );
+  };
+  return decisions(a) === decisions(b);
+}
+
+function describe(pool: Pool, undo: Plan, limits: TimeLimits = {}): Promise<PreviewView> {
+  return describePlan(pool, undo, { ...limits, maxRows: MAX_ROWS });
 }

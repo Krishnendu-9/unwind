@@ -6,6 +6,7 @@ import {
   hasAccounts,
   listAccounts,
   removeAccount,
+  renewAccount,
   type PreviewView,
   type Role,
 } from '@unwind/core';
@@ -50,8 +51,9 @@ describe('accounts', () => {
     const asha = await addAccount(pool, { name: 'Asha', role: 'operator', createdBy: 'rahul' });
     const ben = await addAccount(pool, { name: 'ben', role: 'viewer' });
     expect(await hasAccounts(pool)).toBe(true);
-    expect(await findAccount(pool, asha)).toEqual({ name: 'Asha', role: 'operator' });
-    expect(await findAccount(pool, ben)).toEqual({ name: 'ben', role: 'viewer' });
+    const lasting = { expired: false, expiresAt: null };
+    expect(await findAccount(pool, asha)).toEqual({ name: 'Asha', role: 'operator', ...lasting });
+    expect(await findAccount(pool, ben)).toEqual({ name: 'ben', role: 'viewer', ...lasting });
     for (const wrong of ['', 'Asha', `${asha}x`, asha.toLowerCase(), asha.slice(1)]) {
       expect(await findAccount(pool, wrong)).toBeUndefined();
     }
@@ -66,7 +68,7 @@ describe('accounts', () => {
     expect((await listAccounts(pool)).map(({ name }) => name)).toEqual(['ben']);
     // The same person can get a new token. The old one stays worthless.
     const again = await addAccount(pool, { name: 'Asha', role: 'admin' });
-    expect(await findAccount(pool, again)).toEqual({ name: 'Asha', role: 'admin' });
+    expect(await findAccount(pool, again)).toEqual({ name: 'Asha', role: 'admin', ...lasting });
     expect(await findAccount(pool, asha)).toBeUndefined();
     await removeAccount(pool, 'Asha');
     await removeAccount(pool, 'ben');
@@ -99,6 +101,29 @@ describe('accounts', () => {
       addAccount(pool, { name: 'ben', role: 'viewer', token: 'a'.repeat(40) }),
     ).rejects.toThrow('easy to guess');
     expect(await listAccounts(pool)).toHaveLength(1);
+  });
+
+  it('can run out, and be renewed with a new token', async () => {
+    const old = await addAccount(pool, { name: 'Asha', role: 'operator', days: 30 });
+    const found = await findAccount(pool, old);
+    expect(found).toMatchObject({ name: 'Asha', expired: false });
+    const daysLeft = (Date.parse(found?.expiresAt ?? '') - Date.now()) / 86_400_000;
+    expect(daysLeft).toBeGreaterThan(29.9);
+    expect(daysLeft).toBeLessThan(30.1);
+    await pool.query("update unwind.account set expires_at = now() - interval '1 second'");
+    expect(await findAccount(pool, old)).toMatchObject({ name: 'Asha', expired: true });
+    // Nobody can sign in with it, so the server has to say so when it starts.
+    expect(await hasAccounts(pool)).toBe(false);
+
+    const renewed = (await renewAccount(pool, 'asha', { days: 30 })) ?? '';
+    expect(renewed).toMatch(/^[\w-]{43}$/);
+    expect(await findAccount(pool, old)).toBeUndefined();
+    expect(await findAccount(pool, renewed)).toMatchObject({ role: 'operator', expired: false });
+    expect(await renewAccount(pool, 'nobody')).toBeUndefined();
+    for (const days of [0, -1, 1.5, 4_000]) {
+      await expect(addAccount(pool, { name: 'ben', role: 'viewer', days })).rejects.toThrow('days');
+      await expect(renewAccount(pool, 'asha', { days })).rejects.toThrow('days');
+    }
   });
 
   it('can only be managed by the owner of the log', async () => {
@@ -224,9 +249,24 @@ describe('what an account may do on the server', () => {
   });
 
   it('ends the moment the account is removed', async () => {
-    expect((await ask('admin', 'GET', '/me')).body).toEqual({ name: 'Ada', role: 'admin' });
+    expect((await ask('admin', 'GET', '/me')).body).toEqual({
+      name: 'Ada',
+      role: 'admin',
+      expiresAt: null,
+    });
     await removeAccount(pool, 'Ada');
     expect((await ask('admin', 'GET', '/me')).status).toBe(401);
+  });
+
+  it('ends when its time is over, without keeping others in the same office out', async () => {
+    await pool.query("update unwind.account set expires_at = now() where name = 'Ada'");
+    // A forgotten program can go on asking for days.
+    for (let n = 0; n < 15; n++) {
+      const { status, body } = await ask('admin', 'GET', '/me');
+      expect(status).toBe(401);
+      expect(body.error).toContain('has run out');
+    }
+    expect((await ask('viewer', 'GET', '/me')).status).toBe(200);
   });
 
   it('cannot be found out by guessing many tokens at the same moment', async () => {
@@ -249,6 +289,24 @@ describe('what an account may do on the server', () => {
       Array.from({ length: 40 }, async () => (await ask('viewer', 'GET', '/me')).status),
     );
     expect(new Set(replies)).toEqual(new Set([200]));
+  });
+
+  it('is not mistaken for a guess if many people arrive at the same moment', async () => {
+    const people = await Promise.all(
+      Array.from({ length: 40 }, (_, n) =>
+        addAccount(pool, { name: `person ${n}`, role: 'viewer' }),
+      ),
+    );
+    const visit = async (token: string): Promise<number> => {
+      const reply = await server.inject({
+        url: '/api/me',
+        headers: { authorization: `Bearer ${token}` },
+      });
+      return reply.statusCode;
+    };
+    // They share one address, as in an office. One of them mistyped the token.
+    const statuses = await Promise.all([randomUUID(), ...people].map(visit));
+    expect(statuses).toEqual([401, ...people.map(() => 200)]);
   });
 
   it('is not used up by a database that cannot be reached for a moment', async () => {

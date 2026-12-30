@@ -2,7 +2,7 @@ import { apply, InvalidAnswersError, plan, runAction, track } from '@unwind/core
 import fc from 'fast-check';
 import type pg from 'pg';
 import { describe, expect, it } from 'vitest';
-import { loadChanges } from '../../packages/core/src/loader.js';
+import { loadChanges } from '../../packages/core/src/loader/log-entries.js';
 import { foldChanges } from '../../packages/core/src/planner/fold.js';
 import { inTransaction } from '../../packages/core/src/transaction.js';
 import { createDemoShop } from '../support/demo.js';

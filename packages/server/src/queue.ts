@@ -9,7 +9,7 @@ export class BusyError extends Error {
 }
 
 /** Nobody is there to read this. The number is the one that web servers write into their logs. */
-class CallerLeftError extends Error {
+export class CallerLeftError extends Error {
   readonly statusCode = 499;
 
   constructor() {
@@ -23,17 +23,31 @@ interface Waiting {
   start: () => void;
 }
 
-/** Runs a few jobs at a time, because each one can need a lot of memory and computing time. */
+/**
+ * Runs a few jobs at a time, because each one can need a lot of memory and computing time. Never two
+ * for the same caller, so that nobody can take every place, not even with jobs that take long.
+ */
 export class Queue {
   readonly #atOnce: number;
   readonly #maxWaiting: number;
+  readonly #maxWaitingEach: number;
   /** Who the running jobs are for. */
   readonly #running: string[] = [];
   readonly #waiting: Waiting[] = [];
 
-  constructor(atOnce: number, maxWaiting: number) {
+  /** `maxWaitingEach` is for one caller, and `maxWaiting` for all together. */
+  constructor(atOnce: number, maxWaiting: number, maxWaitingEach: number) {
     this.#atOnce = atOnce;
     this.#maxWaiting = maxWaiting;
+    this.#maxWaitingEach = maxWaitingEach;
+  }
+
+  get running(): number {
+    return this.#running.length;
+  }
+
+  get waiting(): number {
+    return this.#waiting.length;
   }
 
   /** Runs `work` when it is its turn, unless the caller has left by then, which `signal` tells. */
@@ -51,11 +65,12 @@ export class Queue {
     if (signal.aborted) {
       throw new CallerLeftError();
     }
-    if (this.#running.length < this.#atOnce) {
+    if (this.#running.length < this.#atOnce && !this.#running.includes(caller)) {
       this.#running.push(caller);
       return;
     }
-    if (this.#waiting.length >= this.#maxWaiting) {
+    const own = this.#waiting.filter((entry) => entry.caller === caller).length;
+    if (this.#waiting.length >= this.#maxWaiting || own >= this.#maxWaitingEach) {
       throw new BusyError();
     }
     await new Promise<void>((resolve, reject) => {
@@ -76,12 +91,10 @@ export class Queue {
   }
 
   #startNext(): void {
-    // Someone who asks for many at once doesn't get every place while others wait.
-    const other = this.#waiting.findIndex(({ caller }) => !this.#running.includes(caller));
-    const [next] = this.#waiting.splice(Math.max(other, 0), 1);
-    if (next) {
-      this.#running.push(next.caller);
-      next.start();
+    const next = this.#waiting.findIndex(({ caller }) => !this.#running.includes(caller));
+    for (const { caller, start } of next < 0 ? [] : this.#waiting.splice(next, 1)) {
+      this.#running.push(caller);
+      start();
     }
   }
 }

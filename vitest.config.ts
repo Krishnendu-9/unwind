@@ -12,8 +12,26 @@ const resolve = {
 };
 const globalSetup = ['test/support/global-setup.ts'];
 
+// Some Windows terminals open the folder as `e:\`. Vitest then loads itself twice, and every test
+// fails with a message that doesn't help.
+const drive = /^[a-z]:/.exec(process.cwd())?.[0];
+if (drive !== undefined) {
+  throw new Error(
+    `Vitest needs a capital letter for the drive. Run this first: cd ${drive.toUpperCase()}${process.cwd().slice(2)}`,
+  );
+}
+
+// Generous, because these only end a test that hangs. A computer that is busy with something else can
+// be ten times slower, and that must not look like a mistake in the code.
+const MINUTE = 60_000;
+const patient = { hookTimeout: 3 * MINUTE, expect: { poll: { timeout: MINUTE / 2 } } };
+
 export default defineConfig({
   test: {
+    coverage: {
+      include: ['packages/*/src/**/*.{ts,tsx}', 'demo/src/**/*.ts'],
+      reporter: ['text-summary', 'html', 'json-summary'],
+    },
     projects: [
       {
         resolve,
@@ -33,8 +51,8 @@ export default defineConfig({
           name: 'integration',
           include: ['test/integration/**/*.test.ts'],
           globalSetup,
-          testTimeout: 30_000,
-          hookTimeout: 60_000,
+          testTimeout: 3 * MINUTE,
+          ...patient,
         },
       },
       {
@@ -43,8 +61,10 @@ export default defineConfig({
           name: 'web',
           include: ['test/web/**/*.test.ts'],
           globalSetup: [...globalSetup, 'test/support/build-page.ts'],
-          testTimeout: 60_000,
-          hookTimeout: 60_000,
+          testTimeout: 3 * MINUTE,
+          ...patient,
+          // Projects with the same number run at the same time, and the others one after another.
+          sequence: { groupOrder: 1 },
         },
       },
       {
@@ -53,8 +73,9 @@ export default defineConfig({
           name: 'property',
           include: ['test/property/**/*.test.ts'],
           globalSetup,
-          testTimeout: 180_000,
-          hookTimeout: 60_000,
+          testTimeout: 10 * MINUTE,
+          ...patient,
+          sequence: { groupOrder: 2 },
         },
       },
       {
@@ -63,8 +84,9 @@ export default defineConfig({
           name: 'concurrency',
           include: ['test/concurrency/**/*.test.ts'],
           globalSetup,
-          testTimeout: 60_000,
-          hookTimeout: 60_000,
+          testTimeout: 5 * MINUTE,
+          ...patient,
+          sequence: { groupOrder: 3 },
         },
       },
       {
@@ -74,7 +96,7 @@ export default defineConfig({
           name: 'measure',
           include: ['test/property/**/*.measure.ts'],
           globalSetup,
-          testTimeout: 1_800_000,
+          testTimeout: 90 * MINUTE,
           hookTimeout: 60_000,
         },
       },

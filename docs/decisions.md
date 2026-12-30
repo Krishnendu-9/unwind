@@ -779,3 +779,83 @@ Each entry says what was chosen, what else was considered, and why.
 
 **Chosen:** the page follows the computer's light or dark mode, has a button to choose the other one, and asks the browser extension Dark Reader to leave it alone. The colors are written with `light-dark()`, which browsers know since May 2024. **Alternative:** let the build translate it for older browsers, as before.
 **Why:** Dark Reader couldn't read the translated colors, and the token field and the button became invisible. In a browser older than that, the page works but has no colors of its own.
+
+### 151. Tell strangers nothing about the database
+
+**Chosen:** if the database can't be used, the server says only that, and its own log has the reason. Problems that Unwind has fixed words for, such as a missing installation, are still explained. A missing right is named only to someone who is signed in. **Alternative:** pass the database's message on, as before.
+**Why:** a request with a made-up token got the database's address when it was down, and its user name when the password was wrong.
+
+### 152. Limit mistakes, not tries
+
+**Chosen:** an address gets only as many token lookups at once as it could still get wrong, and the others wait for those to end. **Alternative:** count each lookup as wrong until the database has answered (decision 136). That stopped guessers, but also the eleventh person of an office who arrived at the same moment.
+**Why:** both have to hold: 200 guesses at once still get 10 answers, and 40 people at once all get in.
+
+### 153. Stop a preview that nobody waits for
+
+**Chosen:** when the caller leaves, or after 30 seconds, the server has the database end that connection. An undo is never stopped this way. **Alternative:** cancel the statement. That does nothing if it arrives between two statements, and the next one then runs to its end.
+**Why:** someone could start two slow previews, close the page, and block every undo until they had finished. An undo goes on, because otherwise nobody would know what became of it.
+
+### 154. Survive a connection that the database ends
+
+**Chosen:** listen for errors on a connection while it is in use, not only while it is in the pool. **Alternative:** leave it to the pool, as before.
+**Why:** the pool stops listening when it hands a connection out. If PostgreSQL restarted during a preview, the whole server ended. The test for decision 153 found this.
+
+### 155. Limits for each account, and not only for each address
+
+**Chosen:** one account gets one preview or undo at a time, five places in the queue and 300 requests a minute from wherever it asks. An address may send 1,200. **Alternative:** limits for each address only, and both places for one person if nobody else is waiting.
+**Why:** whoever has two slow previews running blocks someone who comes a second later. An office shares one address, and one account can be used from many.
+
+### 156. Tests that a busy computer can't break
+
+**Chosen:** time limits in tests are long and only end what hangs. The random and the concurrent tests run after the others, not next to them. Tests that need a preview to be slow hold it up themselves instead of relying on a lock. **Alternative:** try failed tests again.
+**Why:** with three groups at once on a laptop, 11 tests ran out of time although nothing was wrong. The same load now passes. Trying again would also hide real problems with timing.
+
+### 157. A second app for the experiment
+
+**Chosen:** the same experiment with 18 tables of a wholesale company, played with right, missing and wrong rules. Its results stand next to the shop's. **Alternative:** more tables for the shop.
+**Why:** the shop has three tables, its rules were right, and nobody types in a counted total. That is why it had no hidden errors. A reader has to know what happens when this isn't so.
+
+### 158. Ask for foreign code once for all tables
+
+**Chosen:** look for code of others in all tables at once, and only then in each table if there is any. **Alternative:** always ask for each table, as before.
+**Why:** the second app showed it. Planning the question took about 14 ms for each table, so a small undo took 1.3 seconds with 18 tables. It now takes about a third of that, and the answer is the same.
+
+### 159. Health, metrics and a log for programs
+
+**Chosen:** `/healthz` says whether the process works, and `/readyz` whether the database does too. `/metrics` needs an account. Every request has a number that the server chooses, and an error shows it to the caller. **Alternative:** one address for both checks. Then a database that is away for a minute would make every copy of the server start again.
+**Why:** without them, nobody finds out that previews are slow or that someone guesses tokens until a person complains.
+
+### 160. Write the metrics ourselves
+
+**Chosen:** about 150 lines that count and print the text format of Prometheus. **Alternative:** `prom-client`, which is no longer maintained under this name. Its successor `@prometheus-io/client` needs Node 22.
+**Why:** Unwind supports Node 20, and the format is a few lines of text. When Node 20 is dropped, the successor is the better choice.
+
+### 161. Access tokens run out
+
+**Chosen:** 90 days unless `--days` says otherwise, and `unwind user renew` gives an account a new token. A token that ran out gets an answer that says so, and doesn't count as a guess. **Alternative:** short sessions with a password.
+**Why:** a token that nobody uses any more is easily forgotten, and used to work forever. Only its owner has it, so saying that it ran out helps nobody else. Tokens from before this keep working, because an update must not lock everyone out.
+
+### 162. Two people for a large undo
+
+**Chosen:** if the server is told to, an undo that writes to more rows than a limit is only kept as a request. Another person sees the same preview with the first person's answers, and confirms it by approving that. The database refuses the same name twice. It is off unless asked for. **Alternative:** a second person for every undo, or for some tables.
+**Why:** a wrong undo of ten thousand rows is a new accident, but most undos are small and urgent. The limit counts the rows that would be written with these answers, not those in the preview. A row counts once, however many of its values change. Whoever confirms has to approve exactly what the first person did, and otherwise it counts as a new request. That includes answers for single rows, which can only be given through the API. The page can't show those, but says that there are some. The command line has no such limit, because whoever has the database's password could get around it.
+
+### 163. Pin what the build uses
+
+**Chosen:** GitHub actions and Docker images are named by their hash, a test checks it, and Dependabot suggests new ones every month. **Alternative:** names such as `v7` and `postgres:16`.
+**Why:** whoever takes over an action's repository can move its tag, and it would then run with our rights. A test that fails today should also fail tomorrow on the same image.
+
+### 164. Show the coverage, without a goal
+
+**Chosen:** `npm run coverage` and a report from CI for whoever wants to look. **Alternative:** fail below some percentage.
+**Why:** the random histories say more about whether an undo is right than a percentage does, and a goal rewards tests that check nothing.
+
+### 165. A list of where each SQL function is
+
+**Chosen:** migrations stay as they are, and packages/core/sql/README.md names the file with the current version of each function. Tests compare it with the files and with a real database. `forget` is written out again, because migration 016 made it by replacing text. **Alternative:** move all functions into files that every update installs again.
+**Why:** several functions were changed two or three times, and a reader couldn't tell which version counts. Moving all of them would be a large change to code that works, and nobody who uses Unwind would notice a difference.
+
+### 166. Smaller files
+
+**Chosen:** the loader, the planner's warnings and questions, and the commands have files of their own. The planner is still one pure function. **Alternative:** leave three files of about 500 lines.
+**Why:** each held several things that change for different reasons. Nothing they do has changed.
