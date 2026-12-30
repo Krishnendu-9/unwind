@@ -12,6 +12,9 @@ updates:
       # The next major versions need Node 22, and Unwind supports Node 20. See docs/decisions.md, 1.
       - dependency-name: vitest
         update-types: ['version-update:semver-major']
+      # Has to be the same version as vitest.
+      - dependency-name: '@vitest/coverage-v8'
+        update-types: ['version-update:semver-major']
       - dependency-name: '@testcontainers/postgresql'
         update-types: ['version-update:semver-major']
       - dependency-name: fast-check
