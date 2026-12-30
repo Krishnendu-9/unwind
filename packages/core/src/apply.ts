@@ -142,7 +142,7 @@ async function attempt(
   // locks were granted, so everything is read and decided again.
   const patience = await Patience.start(tx, { began, deadline, statementTimeoutMs });
   await lockRows(patience, before.plan, before.snapshot);
-  await patience.startWriting();
+  await patience.beforeWriting();
   const now = compareWithApproved(await loadSnapshot(tx, actionId, options), approved);
   const { snapshot, plan: current, newCopies } = now;
   if (snapshot.undone.chain.length > 0) {
@@ -177,12 +177,14 @@ async function attempt(
   if (deferConstraints) {
     await tx.query('set constraints all deferred');
   }
-  await carryOut(tx, writes, snapshot.tables);
+  await carryOut(tx, writes, snapshot.tables, () => patience.beforeWriting());
   // Runs every check and trigger that was waiting for the commit, so that they are verified too.
+  await patience.beforeWriting();
   await tx.query('set constraints all immediate');
   await verify(tx, writes, snapshot);
   await assertSameCode(tx, written, code);
 
+  await patience.beforeWriting();
   const { rows } = await tx.query<{ run_id: string; undo_action_id: string }>(
     'select run_id, undo_action_id from unwind.finish_undo($1, $2, $3, $4)',
     [actionId, JSON.stringify(current), JSON.stringify(answers), actor ?? null],

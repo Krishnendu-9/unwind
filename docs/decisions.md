@@ -266,6 +266,8 @@ Each entry says what was chosen, what else was considered, and why.
 **Chosen:** all of an undo's waits together must fit into a short time, counted from its first lock. It is about as long as starting again takes, and never more than 0.8 of the server's `deadlock_timeout`. After that it takes only rows that are free. If one isn't, it lets go of everything and starts again, for up to 5 seconds. **Alternative:** one wait of up to 5 seconds, as in phase 3.
 **Why:** when two transactions wait for each other, PostgreSQL cancels one, and it can be the app's. A test showed a sale being cancelled because of an undo. Limiting each single wait wasn't enough, because an undo can wait several times. The random shop test found that. Waiting only briefly also cut the longest wait for the app from about 0.8 to 0.2 seconds in a test where both kept blocking each other.
 
+**Extended by decision 167:** the undo also looks at who was already waiting before it began.
+
 ### 51. Don't try to predict every lock
 
 **Chosen:** lock the rows in the plan in a fixed order, and rely on decision 50 for the rest. **Alternative:** also work out the locks that PostgreSQL takes by itself, such as on the customer of a restored order.
@@ -859,3 +861,8 @@ Each entry says what was chosen, what else was considered, and why.
 
 **Chosen:** the loader, the planner's warnings and questions, and the commands have files of their own. The planner is still one pure function. **Alternative:** leave three files of about 500 lines.
 **Why:** each held several things that change for different reasons. Nothing they do has changed.
+
+### 167. Ask who is already waiting
+
+**Chosen:** before every statement that may have to wait, the undo asks PostgreSQL how long everyone has been waiting, and stops waiting itself 0.2 seconds before the first of them would be checked for a deadlock. **Alternative:** never wait for a row while holding others.
+**Why:** decision 50 only counted from the undo's first lock. Someone who had already waited for another customer had less time left than that. If the undo closed the circle, the app's work was cancelled. The random shop test failed once with such an error, and a planned test then showed how it can happen. Another one showed that after slow reading, a circle of two was enough, because the limit was still the one from before the reading. Asking only once, before the first lock, left an undo that reads slowly no time to wait for a trigger. We built the alternative too. It gave the undo no place in the queue, and with eight connections that changed the same four products without a pause, no undo got through. With the chosen rule, undos took about as long there as before.

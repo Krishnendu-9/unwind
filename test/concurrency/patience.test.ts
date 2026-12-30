@@ -1,3 +1,4 @@
+import type pg from 'pg';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { asLockedOut, LockedOutError, Patience } from '../../packages/core/src/patience.js';
 import { waitUntilBlocked, withConnection } from '../support/blocking.js';
@@ -74,6 +75,65 @@ it('reports a row that stays locked as something to try again', async () => {
       });
       const error: unknown = await patience.lock(LOCK, [[1]]).catch((e: unknown) => e);
       expect(asLockedOut(error)).toBeInstanceOf(LockedOutError);
+    }),
+  );
+});
+
+it('has less time if someone has already waited for a while', async () => {
+  await withConnection(db.pool, (other) =>
+    withConnection(db.pool, (waiting) =>
+      withConnection(db.pool, async (undo) => {
+        await other.query('begin');
+        await other.query(LOCK, [[1]]);
+        const pending = waiting.query(LOCK, [[1]]);
+        await waitUntilBlocked(db.pool);
+        await new Promise((resolve) => setTimeout(resolve, 500));
+
+        await undo.query('begin');
+        const start = performance.now();
+        const patience = await Patience.start(undo, {
+          began: start - 700,
+          deadline: start + 60_000,
+          statementTimeoutMs: 60_000,
+        });
+        await expect(patience.lock(LOCK, [[1]])).rejects.toThrow();
+        // PostgreSQL checks the one who waits 1,000 ms after its start, so in 500 ms.
+        expect(performance.now() - start).toBeLessThan(450);
+        await other.query('commit');
+        await pending;
+      }),
+    ),
+  );
+});
+
+it('can still wait while it writes after slow reading, unless someone is waiting', async () => {
+  const lockTimeout = async (client: pg.PoolClient): Promise<number> => {
+    const { rows } = await client.query<{ ms: number }>(
+      `select setting::int as ms from pg_settings where name = 'lock_timeout'`,
+    );
+    return rows[0]?.ms ?? 0;
+  };
+  await withConnection(db.pool, (waiting) =>
+    withConnection(db.pool, async (undo) => {
+      await undo.query('begin');
+      const now = performance.now();
+      const patience = await Patience.start(undo, {
+        began: now - 300,
+        deadline: now + 60_000,
+        statementTimeoutMs: 60_000,
+      });
+      await patience.lock(LOCK, [[1]]);
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      await patience.beforeWriting();
+      expect(await lockTimeout(undo)).toBeGreaterThanOrEqual(300);
+
+      const pending = waiting.query(LOCK, [[1]]);
+      await waitUntilBlocked(db.pool);
+      await new Promise((resolve) => setTimeout(resolve, 650));
+      await patience.beforeWriting();
+      expect(await lockTimeout(undo)).toBeLessThan(150);
+      await undo.query('commit');
+      await pending;
     }),
   );
 });

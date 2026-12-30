@@ -98,7 +98,8 @@ Between the preview and the undo, the app keeps working. So `apply` doesn't trus
    be put back or be listed as left alone. After that, the transaction can't change anything more.
 
 If the app needs a row that the undo has locked, or the other way round, the undo gives way and starts
-again. The app's work is never cancelled for it, as far as we could test.
+again. It does so before PostgreSQL would cancel anyone's work, also if others were already waiting for
+each other when it began. [Limits](limits.md#while-an-undo-runs) names the exceptions.
 
 An undo is an action like any other. It is in the log, and it can be undone too.
 

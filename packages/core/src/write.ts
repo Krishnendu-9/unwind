@@ -26,13 +26,15 @@ interface RowUpdate {
 
 type RowWrite = RowUpdate | Extract<WriteItem, { kind: 'reinsert_row' | 'delete_row' }>;
 
-/** Carries out the writes in order. */
+/** Carries out the writes in order. `beforeEach` runs before each statement. */
 export async function carryOut(
   tx: PoolClient,
   writes: readonly WriteItem[],
   tables: Readonly<Record<string, TableFacts>>,
+  beforeEach: () => Promise<void>,
 ): Promise<void> {
   for (const batch of batchWrites(writes)) {
+    await beforeEach();
     const { table = '' } = batch[0] ?? {};
     const written = await runBatch(tx, table, tables[table]?.pk ?? [], batch);
     if (written !== batch.length) {
