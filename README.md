@@ -28,7 +28,7 @@ You need [Docker](https://docs.docker.com/get-started/get-docker/) and Git. The 
 and builds everything, which takes a few minutes. After that it takes seconds.
 
 ```
-git clone https://github.com/Krishnendu-9/unwind.git
+git clone https://github.com/bykrishnendu/unwind.git
 cd unwind
 docker compose up --build --wait
 ```

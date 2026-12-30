@@ -62,9 +62,9 @@ been used in production yet.
 - It can miss copies that no rule describes.
 - Recording makes writing slower, most of all for statements that change many rows.
 
-[All limits](https://github.com/Krishnendu-9/unwind/blob/main/docs/limits.md) ·
-[How often it is right, and what it costs](https://github.com/Krishnendu-9/unwind/blob/main/docs/results.md) ·
-[Security](https://github.com/Krishnendu-9/unwind/blob/main/SECURITY.md)
+[All limits](https://github.com/bykrishnendu/unwind/blob/main/docs/limits.md) ·
+[How often it is right, and what it costs](https://github.com/bykrishnendu/unwind/blob/main/docs/results.md) ·
+[Security](https://github.com/bykrishnendu/unwind/blob/main/SECURITY.md)
 
 ### Updating from an earlier copy
 
