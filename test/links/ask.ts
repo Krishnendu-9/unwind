@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import type { Reply } from '../../packages/ai/src/gemini.js';
 import { question, type Question } from '../../packages/ai/src/question.js';
 import { readSchema, SCHEMAS, type Links, type SchemaName } from './key.js';
@@ -34,9 +34,11 @@ export function fingerprint(): string {
  */
 export async function askAll(send: Send, file: string): Promise<Answers> {
   const questions = fingerprint();
-  const saved: Answers = existsSync(file)
-    ? (JSON.parse(readFileSync(file, 'utf8')) as Answers)
-    : { questions, askedOn: new Date().toISOString().slice(0, 10), answers: {} };
+  const saved: Answers = readSaved(file) ?? {
+    questions,
+    askedOn: new Date().toISOString().slice(0, 10),
+    answers: {},
+  };
   if (saved.questions !== questions) {
     throw new Error(`The answers in ${file} belong to other questions. They must not be mixed.`);
   }
@@ -47,6 +49,17 @@ export async function askAll(send: Send, file: string): Promise<Answers> {
     }
   }
   return saved;
+}
+
+function readSaved(file: string): Answers | undefined {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8')) as Answers;
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+      return undefined;
+    }
+    throw error;
+  }
 }
 
 /** If no try gives a complete answer, it counts as having found nothing. */
