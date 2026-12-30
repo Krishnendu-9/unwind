@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
-import { setTimeout as sleep } from 'node:timers/promises';
+import type { ServerResponse } from 'node:http';
 import { addAccount, addRule, track, type PreviewView, type ResultView } from '@unwind/core';
 import { createServer, type ActionList } from '@unwind/server';
 import type pg from 'pg';
@@ -325,19 +326,22 @@ describe('large previews', () => {
     await whileLocked(async () => {
       // Two that are being worked on, the visitor in the queue, and 19 others behind them.
       waiting = [previewOf(id), previewOf(id)];
-      await sleep(200);
+      const arrived = once(server.server, 'request');
       const left = fetch(`${address}/api/actions/${id}/plan`, {
         method: 'POST',
         headers: { authorization: `Bearer ${token}` },
         signal: visitor.signal,
       });
-      await sleep(200);
+      const [, answer] = (await arrived) as [unknown, ServerResponse];
+      // Asks for the same account after the visitor did, so by now the visitor is in the queue.
+      expect((await call('GET', '/api/me')).status).toBe(200);
       waiting.push(...Array.from({ length: 19 }, () => previewOf(id)));
       expect((await previewOf(id)).statusCode).toBe(429);
+      const gone = once(answer, 'close');
       visitor.abort();
       await expect(left).rejects.toThrow('aborted');
+      await gone;
       // Now there is one place again, and only one.
-      await sleep(200);
       waiting.push(previewOf(id));
       expect((await previewOf(id)).statusCode).toBe(429);
     });
