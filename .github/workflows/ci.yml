@@ -73,6 +73,6 @@ jobs:
       # The same command as in the README.
       - run: docker compose up --build --wait
       - run: curl -sS --fail http://localhost:4680/ | grep 'id="root"'
-      - run: curl -sS --fail http://localhost:4681/ | grep 'Red shoe'
+      - run: curl -sS --fail http://localhost:4681/ | grep 'GTA VI'
       - if: failure()
         run: docker compose logs

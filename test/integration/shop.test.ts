@@ -53,12 +53,14 @@ describe('the demo shop', () => {
     expect((await doctor(db.pool)).healthy).toBe(true);
     const page = await server.inject({ url: '/' });
     expect(page.statusCode).toBe(200);
-    for (const text of ['Red shoe', 'asha@example.test', 'http://unwind.test', 'the-demo-token']) {
+    for (const text of ['GTA VI', 'asha@example.test', 'http://unwind.test', 'the-demo-token']) {
       expect(page.body).toContain(text);
     }
+    const icon = await server.inject({ url: '/icon.png' });
+    expect(icon.headers['content-type']).toBe('image/png');
     // Starting again leaves everything as it is.
     const before = await products();
-    await submit('/prices', { category: 'shoes', factor: '2' });
+    await submit('/prices', { category: 'games', factor: '2' });
     const changed = await products();
     expect(changed).not.toEqual(before);
     await setUp(db.pool, randomUUID());
@@ -66,24 +68,27 @@ describe('the demo shop', () => {
   });
 
   it('labels everything with what was done and by whom', async () => {
-    expect(await submit('/prices', { category: 'shoes', factor: '10' })).toContain('400.00');
+    expect(await submit('/prices', { category: 'games', factor: '10' })).toContain('800.00');
     expect(await latest()).toMatchObject({
-      label: 'Change the price of all shoes (×10)',
-      actor: 'Rahul',
+      label: 'Change the price of all games (×10)',
+      actor: 'the manager',
       source: 'app',
     });
-    await submit('/price', { product: '2', price: '42' });
-    expect(await latest()).toMatchObject({ label: 'Set the price of Blue shoe', actor: 'Priya' });
+    await submit('/price', { product: '2', price: '12' });
+    expect(await latest()).toMatchObject({
+      label: 'Set the price of GTA Vice City',
+      actor: 'an assistant',
+    });
     await submit('/stock', { product: '1', quantity: '5' });
-    expect(await latest()).toMatchObject({ label: 'Take 5 × Red shoe out of stock' });
+    expect(await latest()).toMatchObject({ label: 'Take 5 × GTA VI out of stock' });
     await submit('/orders', { customer: '1', product: '1', quantity: '2' });
     expect(await latest()).toMatchObject({
-      label: 'Order 2 × Red shoe',
+      label: 'Order 2 × GTA VI',
       actor: 'a customer',
     });
     await submit('/customers/delete', { customer: '1' });
-    expect(await latest()).toMatchObject({ label: 'Delete a customer', actor: 'Rahul' });
-    expect((await products()).slice(0, 2)).toEqual(['Red shoe 400.00 17', 'Blue shoe 42.00 12']);
+    expect(await latest()).toMatchObject({ label: 'Delete a customer', actor: 'the manager' });
+    expect((await products()).slice(0, 2)).toEqual(['GTA VI 800.00 17', 'GTA Vice City 12.00 12']);
   });
 
   it('refuses an order without enough stock, and reports it', async () => {
@@ -99,8 +104,8 @@ describe('the demo shop', () => {
 
   it('refuses what makes no sense', async () => {
     for (const [url, fields] of [
-      ['/prices', { category: 'shoes', factor: '0' }],
-      ['/prices', { category: 'shoes', factor: '1e9' }],
+      ['/prices', { category: 'games', factor: '0' }],
+      ['/prices', { category: 'games', factor: '1e9' }],
       ['/price', { product: '1', price: '-1' }],
       ['/price', { product: '1; drop table products', price: '1' }],
       ['/orders', { customer: '1', product: '1' }],
@@ -121,7 +126,7 @@ describe('the demo shop', () => {
         'content-type': 'application/x-www-form-urlencoded',
         'sec-fetch-site': 'cross-site',
       },
-      payload: 'category=shoes&factor=10',
+      payload: 'category=games&factor=10',
     });
     expect(reply.statusCode).toBe(403);
     await db.pool.query("update products set name = '<script>alert(1)</script>' where id = 1");
@@ -132,11 +137,11 @@ describe('the demo shop', () => {
 
   it('plays the story, and an undo by the limited user puts it right', async () => {
     const page = await submit('/story');
-    expect(page).toContain('400.00');
+    expect(page).toContain('800.00');
     const mistake = (await listActions(unwind)).find(({ label }) => label?.includes('×10'));
     const preview = await plan(unwind, mistake?.id ?? 0);
     expect(preview.groups.map(({ title }) => title)).toEqual([
-      '1 product: price was set again later by Priya',
+      '1 product: price was set again later by an assistant',
       '3 orders copied the wrong value into unit price',
     ]);
     const [, orders] = preview.groups;
@@ -146,17 +151,23 @@ describe('the demo shop', () => {
     });
     expect(result.status).toBe('applied');
     expect(await products()).toEqual([
-      'Red shoe 40.00 22',
-      'Blue shoe 42.00 12',
-      'Hiking boot 90.00 8',
-      'Sandal 20.00 39',
-      'Straw hat 16.00 29',
-      'Wool scarf 18.00 21',
+      'GTA VI 80.00 22',
+      'GTA Vice City 12.00 12',
+      'Red Dead Redemption 2 40.00 8',
+      'Minecraft 30.00 39',
+      'EA Sports FC 26 60.00 35',
+      'God of War Ragnarök 50.00 18',
+      'PS5 490.00 29',
+      'Xbox Series X 480.00 14',
+      'Nintendo Switch 2 450.00 20',
+      'DualSense controller 70.00 21',
+      'Xbox controller 60.00 26',
+      'Gaming headset 90.00 16',
     ]);
     const { rows } = await db.pool.query<{ paid: string[] }>(
       'select array_agg(unit_price::text order by id) as paid from orders',
     );
-    expect(rows[0]?.paid).toEqual(['15.00', '40.00', '40.00', '18.00', '20.00', '40.00']);
+    expect(rows[0]?.paid).toEqual(['500.00', '80.00', '80.00', '70.00', '30.00', '80.00']);
   });
 
   it('gives each user only what it needs', async () => {

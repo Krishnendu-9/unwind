@@ -20,7 +20,7 @@ export async function changePrices(
   { category, factor }: { category: string; factor: string },
 ): Promise<string> {
   const label = `Change the price of all ${category} (×${factor})`;
-  await runAction(pool, { label, actor: 'Rahul' }, async (tx) => {
+  await runAction(pool, { label, actor: 'the manager' }, async (tx) => {
     const { rowCount } = await tx.query(
       'update products set price = round(price * $1::numeric, 2) where category = $2',
       [factor, category],
@@ -37,7 +37,7 @@ export async function setPrice(
   { product, price }: { product: number; price: string },
 ): Promise<string> {
   const label = `Set the price of ${await nameOf(pool, product)}`;
-  await runAction(pool, { label, actor: 'Priya' }, (tx) =>
+  await runAction(pool, { label, actor: 'an assistant' }, (tx) =>
     tx.query('update products set price = $1::numeric where id = $2', [price, product]),
   );
   return label;
@@ -48,7 +48,7 @@ export async function removeStock(
   { product, quantity }: { product: number; quantity: number },
 ): Promise<string> {
   const label = `Take ${quantity} × ${await nameOf(pool, product)} out of stock`;
-  await runAction(pool, { label, actor: 'Rahul' }, (tx) => takeStock(tx, product, quantity));
+  await runAction(pool, { label, actor: 'the manager' }, (tx) => takeStock(tx, product, quantity));
   return label;
 }
 
@@ -57,7 +57,7 @@ export async function deleteCustomer(
   { customer }: { customer: number },
 ): Promise<string> {
   const label = 'Delete a customer';
-  await runAction(pool, { label, actor: 'Rahul' }, async (tx) => {
+  await runAction(pool, { label, actor: 'the manager' }, async (tx) => {
     const { rowCount } = await tx.query('delete from customers where id = $1', [customer]);
     if (rowCount === 0) {
       throw new ShopError('There is no such customer');
@@ -130,14 +130,14 @@ async function nameOf(pool: Pool, product: number): Promise<string> {
 
 /** One mistake, and a day of work after it. */
 export async function playStory(pool: Pool): Promise<string> {
-  await changePrices(pool, { category: 'shoes', factor: '10' });
+  await changePrices(pool, { category: 'games', factor: '10' });
   await placeOrder(pool, { customer: 3, product: 1, quantity: 1 });
-  await placeOrder(pool, { customer: 4, product: 6, quantity: 1 });
-  await setPrice(pool, { product: 2, price: '42' });
+  await placeOrder(pool, { customer: 4, product: 10, quantity: 1 });
+  await setPrice(pool, { product: 2, price: '12' });
   await placeOrder(pool, { customer: 2, product: 4, quantity: 1 });
-  await setPrice(pool, { product: 5, price: '16' });
+  await setPrice(pool, { product: 7, price: '490' });
   await placeOrder(pool, { customer: 1, product: 1, quantity: 1 });
-  return 'Rahul made every shoe ten times as expensive. After that, Priya changed two prices, and four orders came in';
+  return 'The manager made every game ten times as expensive. After that, an assistant changed two prices, and four orders came in';
 }
 
 export interface Stock {

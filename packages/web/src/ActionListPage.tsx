@@ -1,11 +1,38 @@
 import type { ActionLine } from '@unwind/server';
 import { useEffect, useState } from 'react';
 import { messageOf, type Api } from './api.js';
-import { Heading, Problem, Time } from './parts.js';
+import { Heading, Icon, Problem, Time } from './parts.js';
 
 interface Found {
   actions: ActionLine[];
   more: boolean;
+}
+
+const DAY = new Intl.DateTimeFormat(undefined, { dateStyle: 'full' });
+
+function dayOf(at: string): string {
+  const day = new Date(at).toDateString();
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (day === new Date().toDateString()) {
+    return 'Today';
+  }
+  return day === yesterday.toDateString() ? 'Yesterday' : DAY.format(new Date(at));
+}
+
+/** The actions of each day. They are in order already, newest first. */
+function byDay(actions: readonly ActionLine[]): { day: string; actions: ActionLine[] }[] {
+  const days: { day: string; actions: ActionLine[] }[] = [];
+  for (const action of actions) {
+    const day = dayOf(action.at);
+    const last = days.at(-1);
+    if (last?.day === day) {
+      last.actions.push(action);
+    } else {
+      days.push({ day, actions: [action] });
+    }
+  }
+  return days;
 }
 
 export function ActionListPage({
@@ -54,62 +81,73 @@ export function ActionListPage({
     }
   }
 
+  const people = new Set(found?.actions.flatMap(({ actor: by }) => by ?? []));
   return (
     <>
-      <Heading>What was done</Heading>
-      <p>
-        {mayUndo
-          ? 'Find the mistake and choose Undo. You see a preview first, and nothing changes yet.'
-          : 'Look at an action to see what an undo of it would do.'}
-      </p>
-      <form
-        className="inline"
-        onSubmit={(event) => {
-          event.preventDefault();
-          setActor(typed.trim());
-        }}
-      >
-        <label>
-          Only what this person did
-          <input
-            value={typed}
-            placeholder="Everyone"
-            onChange={(event) => {
-              setTyped(event.target.value);
-            }}
-          />
-        </label>
-        <button type="submit" className="quiet">
-          Show
-        </button>
-      </form>
+      <div className="top">
+        <div>
+          <Heading>What was done</Heading>
+          <p>
+            {mayUndo
+              ? 'Find the mistake and choose Undo. You see a preview first, and nothing changes yet.'
+              : 'Look at an action to see what an undo of it would do.'}
+          </p>
+        </div>
+        <form
+          className="inline"
+          onSubmit={(event) => {
+            event.preventDefault();
+            setActor(typed.trim());
+          }}
+        >
+          <label>
+            Only what this person did
+            <input
+              value={typed}
+              list="people"
+              placeholder="Everyone"
+              onChange={(event) => {
+                setTyped(event.target.value);
+              }}
+            />
+          </label>
+          <datalist id="people">
+            {[...people].map((name) => (
+              <option key={name} value={name} />
+            ))}
+          </datalist>
+          <button type="submit" className="quiet">
+            Show
+          </button>
+          {actor !== '' && (
+            <button
+              type="button"
+              className="quiet"
+              onClick={() => {
+                setTyped('');
+                setActor('');
+              }}
+            >
+              Show everyone
+            </button>
+          )}
+        </form>
+      </div>
       {problem !== undefined && <Problem>{problem}</Problem>}
       {!found && problem === undefined && <p role="status">Loading…</p>}
       {found?.actions.length === 0 && (
         <p>{actor === '' ? 'Nothing has been recorded yet.' : `Nothing was done by ${actor}.`}</p>
       )}
-      <ol className="actions">
-        {found?.actions.map(({ id, label, actor: by, at, changes, undone }) => (
-          <li key={id} className={undone === null ? '' : 'undone'}>
-            <div>
-              <strong>{label ?? 'No description'}</strong>
-              <p>
-                {by ?? 'Someone unknown'}, <Time at={at} />
-                <br />
-                {changes}
-              </p>
-              {undone !== null && <p>{undone}</p>}
-            </div>
-            <a
-              className="button"
-              href={`#/actions/${id}`}
-              aria-label={`${undone === null && mayUndo ? 'Undo' : 'Look at'} action ${id}: ${label ?? 'no description'}`}
-            >
-              {undone === null && mayUndo ? 'Undo…' : 'Look'}
-            </a>
-          </li>
-        ))}
-      </ol>
+      {byDay(found?.actions ?? []).map(({ day, actions }) => (
+        <section key={day} className="log">
+          <h2>{day}</h2>
+          <ol className="actions">
+            {actions.map((action) => (
+              <Action key={action.id} action={action} mayUndo={mayUndo} />
+            ))}
+          </ol>
+        </section>
+      ))}
       {found?.more && (
         <button
           type="button"
@@ -122,5 +160,42 @@ export function ActionListPage({
         </button>
       )}
     </>
+  );
+}
+
+function Action({ action, mayUndo }: { action: ActionLine; mayUndo: boolean }): React.JSX.Element {
+  const { id, label, actor, at, source, undone } = action;
+  const changes = action.changes.split(', ');
+  const did = (what: string): boolean => changes.some((change) => change.endsWith(what));
+  const kind =
+    source === 'unwind' ? 'undo' : did('deleted') ? 'delete' : did('added') ? 'add' : 'change';
+  const canUndo = undone === null && mayUndo;
+  return (
+    <li className={undone === null ? kind : `${kind} undone`}>
+      <span className="kind">
+        <Icon name={kind} />
+      </span>
+      <div>
+        <strong>{label ?? 'No description'}</strong>
+        <p>
+          {actor ?? 'Someone unknown'}, <Time at={at} clock />
+        </p>
+      </div>
+      <div className="changes">
+        {changes.map((change) => (
+          <span key={change} className="tag">
+            {change}
+          </span>
+        ))}
+        {undone !== null && <span className="tag good">{undone}</span>}
+      </div>
+      <a
+        className="button"
+        href={`#/actions/${id}`}
+        aria-label={`${canUndo ? 'Undo' : 'Look at'} action ${id}: ${label ?? 'no description'}`}
+      >
+        {canUndo ? 'Undo…' : 'Look'}
+      </a>
+    </li>
   );
 }

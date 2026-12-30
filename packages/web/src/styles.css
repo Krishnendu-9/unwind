@@ -4,16 +4,32 @@
   --soft: light-dark(#566173, #a3adbb);
   --back: light-dark(#f6f7f9, #14181e);
   --card: light-dark(#fff, #1d232b);
+  --low: light-dark(#eef1f5, #181d24);
   --line: light-dark(#d5dae1, #38414d);
   --main: light-dark(#1f5fbf, #7db0ff);
   --on-main: light-dark(#fff, #0d1726);
-  --alert: light-dark(#fff3e0, #3a2a12);
+  --good: light-dark(#1b6e35, #66c986);
+  --bad: light-dark(#ba1a1a, #ff897d);
+  --alert: light-dark(#fff4e5, #332000);
   --alert-line: light-dark(#c77700, #e0a040);
+  --alert-text: light-dark(#8f5200, #e0a040);
+  --side: clamp(1rem, 3vw, 3.5rem);
   font:
     1rem/1.5 system-ui,
     sans-serif;
   color: var(--text);
   background: var(--back);
+  /* Whatever gets the focus isn't hidden behind the bars. */
+  scroll-padding-block: 5rem;
+}
+
+/* Chosen with the button. Without a choice, the page does what the computer does. */
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
 }
 
 body {
@@ -21,33 +37,270 @@ body {
   overflow-wrap: anywhere;
 }
 
+#root {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
+main {
+  flex: 1;
+}
+
+/* The bar is at the bottom of the screen even if the page is short. */
+main:has(> .bar) {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 0;
+}
+
 header,
 main {
-  max-width: 48rem;
-  margin: 0 auto;
-  padding: 1rem;
+  padding: 1rem var(--side);
 }
 
 header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
+  gap: 0.5rem 1rem;
+  padding-block: 0.6rem;
+  background: var(--card);
   border-bottom: 1px solid var(--line);
 }
 
-header > a {
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  color: inherit;
+  font-size: 1.15rem;
   font-weight: 700;
   text-decoration: none;
 }
 
-.narrow {
-  max-width: 24rem;
-  padding-top: 10vh;
+.brand::before,
+.welcome h1::before {
+  content: '';
+  width: 1.75rem;
+  aspect-ratio: 1;
+  background: url('/icon.svg') center / contain no-repeat;
+}
+
+.account {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.welcome {
+  box-sizing: border-box;
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns: minmax(0, 46rem) minmax(0, 28rem);
+  justify-content: space-evenly;
+  align-items: center;
+  gap: 2rem clamp(2rem, 8vw, 10rem);
+  padding-block: 5rem 3rem;
+}
+
+.corner {
+  position: absolute;
+  top: 1rem;
+  right: var(--side);
+}
+
+.welcome h1 {
+  margin: 0;
+  font-size: clamp(2.2rem, 4vw, 3.6rem);
+}
+
+.welcome h1::before {
+  display: block;
+  width: 3.5rem;
+  margin-bottom: 1rem;
+}
+
+.for {
+  margin: 0;
+  font-weight: 600;
+  color: var(--main);
+}
+
+.promise {
+  max-width: 32ch;
+  margin: 0.75rem 0 2.5rem;
+  font-size: clamp(1.15rem, 1.6vw, 1.5rem);
+  color: var(--soft);
+}
+
+.day {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.day li {
+  display: grid;
+  grid-template-columns: 4rem 1fr auto;
+  gap: 1rem;
+  padding: 0.8rem 0 0.8rem 1.2rem;
+  border-left: 3px solid var(--main);
+}
+
+.day span:first-child {
+  color: var(--soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.day em {
+  font-style: normal;
+  color: var(--main);
+}
+
+.day .mistake {
+  border-color: var(--alert-line);
+}
+
+.day .mistake span:nth-child(2) {
+  text-decoration: line-through;
+}
+
+.day .mistake em {
+  color: var(--alert-text);
+}
+
+.top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: end;
+  gap: 1rem 2rem;
+}
+
+.top h1 {
+  margin: 0.75rem 0 0.25rem;
+}
+
+.top p {
+  margin: 0;
+  color: var(--soft);
+}
+
+.back {
+  display: flex;
+  width: fit-content;
+  align-items: center;
+  gap: 0.4rem;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.back:hover {
+  text-decoration: underline;
+}
+
+.state {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+@media (min-width: 70rem) {
+  .state {
+    align-self: stretch;
+    flex-direction: column;
+    justify-content: space-between;
+    align-items: end;
+  }
+}
+
+.pill {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.5rem 1rem;
+  font-weight: 500;
+  background: var(--alert);
+  border: 1px solid var(--alert-line);
+  border-radius: 0.6rem;
+}
+
+.pill svg {
+  color: var(--alert-text);
+}
+
+.pill.good {
+  background: color-mix(in srgb, var(--good) 12%, transparent);
+  border-color: var(--good);
+}
+
+.pill.good svg {
+  color: var(--good);
+}
+
+.columns {
+  display: grid;
+  gap: 0 1.5rem;
+  padding-block: 0.5rem 1rem;
+}
+
+.tag {
+  padding: 0.1rem 0.6rem;
+  font-size: 0.85rem;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--alert-text);
+  background: var(--alert);
+  border-radius: 0.4rem;
+}
+
+legend .tag {
+  display: block;
+  width: fit-content;
+  margin-bottom: 0.4rem;
+}
+
+.columns > div {
+  min-width: 0;
+}
+
+@media (min-width: 70rem) {
+  .columns {
+    grid-template-columns: 5fr 7fr;
+    align-items: start;
+  }
+
+  .columns:has(> :empty) {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 60rem) {
+  .welcome {
+    grid-template-columns: minmax(0, 30rem);
+    justify-content: center;
+    align-content: start;
+  }
+
+  .promise {
+    margin-bottom: 0;
+  }
+
+  .day {
+    display: none;
+  }
 }
 
 h1 {
-  font-size: 1.6rem;
+  font-size: clamp(1.6rem, 2.4vw, 2.2rem);
   line-height: 1.25;
+  letter-spacing: -0.01em;
 }
 
 h1:focus {
@@ -63,26 +316,84 @@ a {
   color: var(--main);
 }
 
+svg {
+  flex: none;
+  width: 1.3rem;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.columns h2 {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.columns h2 svg {
+  color: var(--main);
+}
+
+.columns .good svg {
+  color: var(--good);
+}
+
 small,
 .actions p {
   color: var(--soft);
 }
 
 section,
-fieldset,
-.actions li {
+.card {
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: 0.6rem;
-  padding: 1rem;
+  padding: 1.25rem;
   margin: 1rem 0;
 }
 
-fieldset fieldset {
+section.low {
+  background: var(--low);
+}
+
+.low p {
   margin: 0;
+  font-size: 0.9rem;
+  color: var(--soft);
+}
+
+.low svg {
+  opacity: 0.8;
+}
+
+fieldset {
+  /* Without this, a wide table would make the whole page wider. */
+  min-width: 0;
+  margin: 1rem 0 0;
+  padding: 0;
+  border: 0;
+}
+
+fieldset + fieldset {
+  margin-top: 1.5rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--line);
+}
+
+fieldset > p {
+  margin: 0.25rem 0 0;
+  color: var(--soft);
+}
+
+.card {
+  margin: 0;
+  padding: 1.75rem;
 }
 
 legend {
+  font-size: 1.1rem;
   font-weight: 600;
   float: left;
   width: 100%;
@@ -137,9 +448,40 @@ button,
   background: transparent;
 }
 
+.icon {
+  display: grid;
+  place-items: center;
+  width: 2.6rem;
+  height: 2.6rem;
+  padding: 0;
+}
+
+button:not(:disabled):hover,
+.button:hover {
+  filter: brightness(1.08);
+}
+
+.quiet.icon,
+header .quiet {
+  color: var(--text);
+  border-color: var(--line);
+  font-weight: 500;
+}
+
+.quiet:not(:disabled):hover {
+  background: color-mix(in srgb, var(--main) 12%, transparent);
+}
+
 button:disabled {
-  opacity: 0.5;
+  color: var(--soft);
+  background: color-mix(in srgb, var(--main) 18%, var(--card));
+  border-color: var(--main);
   cursor: not-allowed;
+}
+
+.card button[type='submit'] {
+  width: 100%;
+  padding-block: 0.7rem;
 }
 
 :focus-visible {
@@ -147,24 +489,125 @@ button:disabled {
   outline-offset: 2px;
 }
 
-.actions {
-  list-style: none;
+.log {
   padding: 0;
+  overflow: hidden;
+}
+
+.log h2 {
+  margin: 0;
+  padding: 0.6rem 1.25rem;
+  font-size: 0.95rem;
+  color: var(--soft);
+  background: var(--low);
+}
+
+.actions {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .actions li {
-  display: flex;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: auto minmax(0, 5fr) minmax(0, 6fr) 6.5rem;
   align-items: center;
-  gap: 1rem;
+  gap: 0.5rem 1rem;
+  padding: 0.8rem 1.25rem;
+  border-top: 1px solid var(--line);
+}
+
+.actions li:hover {
+  background: color-mix(in srgb, var(--main) 6%, transparent);
 }
 
 .actions p {
-  margin: 0.25rem 0 0;
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+/* What an action did, as a color. The words next to it say the same. */
+.actions li {
+  --kind: var(--main);
+}
+
+.actions .add {
+  --kind: var(--good);
+}
+
+.actions .change {
+  --kind: var(--alert-text);
+}
+
+.actions .delete {
+  --kind: var(--bad);
+}
+
+.kind {
+  display: grid;
+  place-items: center;
+  width: 2.4rem;
+  height: 2.4rem;
+  color: var(--kind);
+  background: color-mix(in srgb, var(--kind) 14%, transparent);
+  border-radius: 50%;
+}
+
+.changes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.changes .tag {
+  color: var(--soft);
+  background: var(--low);
+  border: 1px solid var(--line);
+  white-space: normal;
+}
+
+.changes .good {
+  color: var(--good);
+  background: color-mix(in srgb, var(--good) 12%, transparent);
+  border-color: transparent;
+}
+
+/* Many buttons in full color would shout. The one in the row under the mouse gets it. */
+.actions .button {
+  text-align: center;
+  color: var(--main);
+  background: color-mix(in srgb, var(--main) 12%, transparent);
+  border-color: transparent;
+}
+
+.actions li:hover .button,
+.actions .button:focus-visible {
+  color: var(--on-main);
+  background: var(--main);
 }
 
 .actions .undone strong {
+  font-weight: 500;
+  color: var(--soft);
   text-decoration: line-through;
+}
+
+.actions .undone .kind {
+  opacity: 0.6;
+}
+
+@media (max-width: 60rem) {
+  .actions li {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .changes {
+    grid-area: 2 / 2 / auto / span 2;
+  }
+
+  .actions .button {
+    grid-area: 1 / 3;
+  }
 }
 
 .lines {
@@ -176,22 +619,48 @@ button:disabled {
   margin: 0.4rem 0;
 }
 
+.facts li:last-child,
+.facts li > .table:last-child {
+  margin-bottom: 0;
+}
+
 .lines li p {
   margin: 0;
   color: var(--soft);
 }
 
+.facts .lines {
+  padding: 0;
+  list-style: none;
+}
+
 .choice {
   display: flex;
-  gap: 0.5rem;
-  align-items: baseline;
-  padding: 0.5rem;
-  border-radius: 0.4rem;
+  gap: 0.75rem;
+  align-items: center;
+  margin-top: 0.5rem;
+  padding: 0.6rem 1rem;
+  font-weight: 500;
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
   cursor: pointer;
 }
 
+.choice input {
+  flex: none;
+  width: 1.05rem;
+  height: 1.05rem;
+  margin: 0;
+  accent-color: var(--main);
+}
+
+.choice:hover,
 .choice:has(:checked) {
-  background: color-mix(in srgb, var(--main) 15%, transparent);
+  border-color: var(--main);
+}
+
+.choice:has(:checked) {
+  background: color-mix(in srgb, var(--main) 12%, transparent);
 }
 
 summary {
@@ -199,8 +668,13 @@ summary {
   color: var(--soft);
 }
 
-details {
+.table {
   overflow-x: auto;
+  margin: 0.75rem 0;
+  padding: 0 0.9rem;
+  background: var(--low);
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
 }
 
 table {
@@ -208,19 +682,48 @@ table {
   overflow-wrap: break-word;
   border-collapse: collapse;
   width: 100%;
-  margin: 0.5rem 0;
 }
 
 th,
 td {
   text-align: left;
   vertical-align: top;
-  padding: 0.35rem 0.75rem 0.35rem 0;
-  border-bottom: 1px solid var(--line);
+  padding: 0.5rem 1.5rem 0.5rem 0;
+}
+
+th:last-child,
+td:last-child {
+  padding-right: 0;
+}
+
+thead th {
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: var(--soft);
+}
+
+tbody tr {
+  border-top: 1px solid var(--line);
 }
 
 tbody th {
   font-weight: 400;
+}
+
+.number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The value that applies if nobody decides otherwise stands out. */
+.facts td:nth-child(3),
+fieldset td:nth-child(2) {
+  font-weight: 600;
+}
+
+.facts td:nth-child(2),
+fieldset td:nth-child(3) {
+  color: var(--soft);
 }
 
 .problem {
@@ -235,7 +738,29 @@ tbody th {
   flex-wrap: wrap;
   align-items: center;
   gap: 1rem;
-  margin: 1.5rem 0;
+  margin: 1rem 0;
+}
+
+/* The button and what is still missing stay in view, however many questions there are. */
+.bar {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  margin: auto calc(-1 * var(--side)) 0;
+  padding: 0.75rem var(--side);
+  background: var(--card);
+  border-top: 1px solid var(--line);
+}
+
+.bar strong {
+  font-weight: 600;
+}
+
+.bar small {
+  margin-left: 0.5rem;
 }
 
 dialog {
@@ -249,4 +774,35 @@ dialog {
 
 dialog::backdrop {
   background: rgb(0 0 0 / 50%);
+}
+
+/* On a phone, both bars that stay in view take one line. */
+@media (max-width: 36rem) {
+  header,
+  .account {
+    flex-wrap: nowrap;
+  }
+
+  .brand {
+    flex: none;
+    gap: 0.4rem;
+  }
+
+  .account {
+    gap: 0.4rem;
+    font-size: 0.85rem;
+    line-height: 1.3;
+  }
+
+  header button:not(.icon) {
+    padding-inline: 0.7rem;
+  }
+
+  .bar {
+    font-size: 0.85rem;
+  }
+
+  .wide {
+    display: none;
+  }
 }

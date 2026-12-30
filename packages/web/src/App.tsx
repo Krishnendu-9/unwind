@@ -3,6 +3,7 @@ import { ActionListPage } from './ActionListPage.js';
 import { createApi, WRONG_TOKEN, type Session } from './api.js';
 import { PreviewPage } from './PreviewPage.js';
 import { SignInPage } from './SignInPage.js';
+import { ThemeButton } from './theme.js';
 
 const KEY = 'unwind-account';
 
@@ -64,9 +65,15 @@ export function App(): React.JSX.Element {
   return (
     <>
       <header>
-        <a href="#/">Unwind</a>
-        <span>
-          {session.name} ({session.role}){' '}
+        <a href="#/" className="brand">
+          Unwind
+        </a>
+        <span className="account">
+          <span>
+            <span className="wide">Signed in as </span>
+            <strong>{session.name}</strong> ({session.role})
+          </span>
+          <ThemeButton />
           <button type="button" className="quiet" onClick={signOut}>
             Sign out
           </button>

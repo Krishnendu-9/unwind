@@ -774,3 +774,8 @@ Each entry says what was chosen, what else was considered, and why.
 
 **Chosen:** the question about a deleted row whose key is in use has another id than the question about the row that has the key now. **Alternative:** ignore answers to questions that can only be answered with "leave it".
 **Why:** both had the same id, so restoring one also chose the other, and the undo stopped with an internal error. The database reads the answers by id too, so ignoring one in the planner wouldn't have been enough. The random test found it, and now also answers the questions in different ways.
+
+### 150. The page brings its own dark colors
+
+**Chosen:** the page follows the computer's light or dark mode, has a button to choose the other one, and asks the browser extension Dark Reader to leave it alone. The colors are written with `light-dark()`, which browsers know since May 2024. **Alternative:** let the build translate it for older browsers, as before.
+**Why:** Dark Reader couldn't read the translated colors, and the token field and the button became invisible. In a browser older than that, the page works but has no colors of its own.

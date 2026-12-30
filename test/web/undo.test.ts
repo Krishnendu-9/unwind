@@ -199,7 +199,9 @@ describe('the web page', () => {
     await page.getByText(nasty).waitFor();
     await page.getByRole('link', { name: nasty }).click();
     await page.getByRole('heading', { name: 'Undo:' }).waitFor();
-    await page.getByRole('row', { name: /Hat/ }).waitFor();
+    // The old name goes back, and the price is asked about. Both rows are named, as text.
+    await page.getByRole('row', { name: /Hat.*<img src=x/ }).waitFor();
+    await page.getByRole('row', { name: /Hat.*8\.00/ }).waitFor();
     expect(await page.locator('img').count()).toBe(0);
     expect(await page.title()).toBe('Unwind');
   });
@@ -219,6 +221,28 @@ describe('the web page', () => {
     await page.getByRole('button', { name: 'Show', exact: true }).click();
     await page.getByText('Change price of shoes').waitFor();
     await expect.poll(() => page.locator('.actions li').count()).toBe(1);
+  });
+
+  it('lists the actions by day, and says which were undone', async () => {
+    await wrongPrice();
+    await signIn();
+    await openPreview();
+    await answerBoth();
+    await confirm();
+    await page.getByRole('link', { name: 'Back to the list' }).click();
+    await page.getByRole('heading', { name: 'Today' }).waitFor();
+    const mistake = page.locator('.actions li').filter({ hasText: /^Change price of shoes/ });
+    expect(await mistake.innerText()).toMatch(/rahul, .*\s+2 products changed\s+Undone by action/);
+    expect(await mistake.getByRole('link').innerText()).toBe('Look');
+
+    // The names are offered, so nobody has to know how they are written.
+    expect(await page.locator('datalist option[value="priya"]').count()).toBe(1);
+    await page.getByLabel('Only what this person did').fill('priya');
+    await page.getByRole('button', { name: 'Show', exact: true }).click();
+    await expect.poll(() => page.locator('.actions li').count()).toBe(1);
+    await page.getByRole('button', { name: 'Show everyone' }).click();
+    await mistake.waitFor();
+    expect(await page.getByLabel('Only what this person did').inputValue()).toBe('');
   });
 
   it('does not let anyone in with a wrong token', async () => {
@@ -290,6 +314,140 @@ describe('the web page', () => {
     await page.getByRole('dialog').waitFor();
     await page.keyboard.press('Enter');
     await page.getByRole('heading', { name: 'Done.' }).waitFor();
+  });
+});
+
+describe('how the web page looks', () => {
+  /** How much one color stands out from another: 1 is not at all, 21 is black on white. */
+  const contrast = (one: string, other: string): number => {
+    const light = (color: string): number => {
+      const [r = 0, g = 0, b = 0] = (color.match(/[\d.]+/g) ?? []).map((part) => {
+        const value = Number(part) / 255;
+        return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const [low = 0, high = 0] = [light(one), light(other)].sort((a, b) => a - b);
+    return (high + 0.05) / (low + 0.05);
+  };
+  const styleOf = (selector: string, name: string): Promise<string> =>
+    page.evaluate<string>(
+      `getComputedStyle(document.querySelector('${selector}')).getPropertyValue('${name}')`,
+    );
+  const background = (): Promise<string> => styleOf('html', 'background-color');
+
+  it.each(['light', 'dark'] as const)('shows the field and the button in %s mode', async (mode) => {
+    await page.emulateMedia({ colorScheme: mode });
+    await expect
+      .poll(async () => contrast(await background(), 'rgb(0, 0, 0)') > 5)
+      .toBe(mode === 'light');
+    const field = page.getByLabel('Access token');
+    const button = page.getByRole('button', { name: 'Continue' });
+    const card = await styleOf('form', 'background-color');
+    expect(contrast(await styleOf('form input', 'border-top-color'), card)).toBeGreaterThan(3);
+    // Nothing is typed yet, so it can't be pressed, but it has to be seen.
+    expect(await button.isDisabled()).toBe(true);
+    expect(contrast(await styleOf('form button', 'border-top-color'), card)).toBeGreaterThan(3);
+
+    await field.fill(token);
+    const color = await styleOf('form button', 'background-color');
+    expect(contrast(color, card)).toBeGreaterThan(3);
+    expect(contrast(await styleOf('form button', 'color'), color)).toBeGreaterThan(4.5);
+  });
+
+  it('follows the computer until someone chooses, and remembers the choice', async () => {
+    await page.emulateMedia({ colorScheme: 'light' });
+    const light = await background();
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await expect.poll(background).not.toBe(light);
+
+    await page.getByRole('button', { name: 'Light mode' }).click();
+    expect(await background()).toBe(light);
+    await signIn();
+    await page.getByRole('heading', { name: 'What was done' }).waitFor();
+    await page.reload();
+    await page.getByRole('button', { name: 'Dark mode' }).waitFor();
+    expect(await background()).toBe(light);
+    expect(complaints).toEqual([]);
+  });
+
+  it('counts the answers, and shows a few rows but not a long list', async () => {
+    await pool.query(`
+      insert into products (name, category, price, stock)
+      select 'Boot ' || n, 'shoes', 30, 100 from generate_series(1, 6) as n`);
+    await wrongPrice();
+    await signIn();
+    await openPreview();
+    // Seven prices go back, and one price and two orders are asked about.
+    await page.getByRole('row', { name: /Blue shoe/ }).waitFor();
+    expect(await page.getByRole('row', { name: /Boot 1/ }).count()).toBe(0);
+    await page.getByText('The 7 rows').click();
+    await page.getByRole('row', { name: /Boot 1/ }).waitFor();
+
+    await page.getByText('0 of 2 answered').waitFor();
+    await page.getByText('Answer 2 more questions first.').waitFor();
+    await page.getByLabel('Keep the later value').check();
+    await page.getByText('1 of 2 answered').waitFor();
+    await answerBoth();
+    await page.getByText('2 of 2 answered').waitFor();
+    await page.getByText('Every question is answered.').waitFor();
+  });
+
+  it('starts both columns at the same height, with the state of the undo above them', async () => {
+    await wrongPrice();
+    await page.setViewportSize({ width: 1536, height: 900 });
+    await signIn();
+    await openPreview();
+    const box = async (selector: string): Promise<{ top: number; bottom: number }> => {
+      const { y = 0, height = 0 } = (await page.locator(selector).first().boundingBox()) ?? {};
+      return { top: y, bottom: y + height };
+    };
+    const left = await box('.facts section');
+    expect((await box('.questions section')).top).toBe(left.top);
+    // One badge is next to the title, and the other right above the questions.
+    const [safe, answered] = [await box('.pill:first-child'), await box('.pill:last-child')];
+    expect(safe.top).toBeLessThan((await box('h1')).top);
+    expect(answered.top).toBeGreaterThan(safe.bottom);
+    expect(answered.bottom).toBeLessThan(left.top);
+  });
+
+  it('keeps the bar with the undo button at the bottom of a short page too', async () => {
+    await act('rahul', 'Rename', "update products set name = 'X' where id = 1");
+    await page.setViewportSize({ width: 1536, height: 900 });
+    await signIn();
+    await page.getByRole('link', { name: 'Rename' }).click();
+    await undoButton().waitFor();
+    const bar = await page.locator('.bar').boundingBox();
+    expect(bar?.width).toBe(1536);
+    expect((bar?.y ?? 0) + (bar?.height ?? 0)).toBeCloseTo(900, 0);
+  });
+
+  it.each([360, 1920])('fits a screen that is %i pixels wide', async (width) => {
+    await wrongPrice();
+    await page.setViewportSize({ width, height: 900 });
+    const fits = async (): Promise<void> => {
+      const wide = await page.evaluate<number>('document.documentElement.scrollWidth');
+      expect(wide).toBeLessThanOrEqual(width);
+    };
+    await fits();
+    await signIn();
+    const action = page.locator('.actions li').first();
+    await action.waitFor();
+    await fits();
+    expect((await action.boundingBox())?.width).toBeGreaterThan(width * 0.9);
+    await openPreview();
+    await fits();
+    // However long the preview is, the top bar and the button that ends it are on the screen.
+    await page.setViewportSize({ width, height: 500 });
+    await page.evaluate('window.scrollTo(0, 200)');
+    await expect.poll(() => page.evaluate<number>('window.scrollY')).toBeGreaterThan(100);
+    const bar = await page.locator('header').boundingBox();
+    expect(bar?.y).toBe(0);
+    expect(bar?.height).toBeLessThan(70);
+    expect((await page.locator('.bar').boundingBox())?.height).toBeLessThan(80);
+    await page.setViewportSize({ width, height: 900 });
+    const box = await undoButton().boundingBox();
+    expect((box?.y ?? 900) + (box?.height ?? 0)).toBeLessThanOrEqual(900);
   });
 });
 

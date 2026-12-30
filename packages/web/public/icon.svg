@@ -1,11 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <rect width="32" height="32" rx="7" fill="#1f5fbf" />
-  <path
-    d="M11 8 6 13l5 5M7 13h11a6 6 0 0 1 0 12h-6"
-    fill="none"
-    stroke="#fff"
-    stroke-width="3"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-  />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="14" fill="#1f5fbf" />
+  <g transform="translate(-1 .5)" stroke-linejoin="round">
+    <ellipse cx="28" cy="17" rx="15" ry="6" fill="#fff" />
+    <path
+      d="M13 20a15 6 0 0 0 30 0v7a15 6 0 0 1-30 0zM13 29.5a15 6 0 0 0 30 0v7a15 6 0 0 1-30 0zM13 39a15 6 0 0 0 30 0v7a15 6 0 0 1-30 0z"
+      fill="#fff"
+    />
+    <!-- Blue around the arrow keeps it apart from the database. -->
+    <path d="M33 37h12v16H33z" fill="#1f5fbf" />
+    <path d="M29.5 37 39 28.5v17z" fill="#1f5fbf" stroke="#1f5fbf" stroke-width="5" />
+    <path d="M38 37h6.5a6.2 6.2 0 0 1 0 12.5H38" fill="none" stroke="#1f5fbf" stroke-width="10" />
+    <path d="M38 37h6.5a6.2 6.2 0 0 1 0 12.5H38" fill="none" stroke="#fff" stroke-width="5" />
+    <path d="M30.5 37 39 29.5v15z" fill="#fff" stroke="#fff" stroke-width="1.5" />
+  </g>
 </svg>

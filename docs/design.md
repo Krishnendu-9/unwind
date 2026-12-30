@@ -39,8 +39,8 @@ to it, and the app can't choose that.
 
 Three things need extra care:
 
-- **Saving the same value again.** If Priya saves the price that Rahul got wrong, the row doesn't
-  change, but she may have agreed with it. Separate triggers note which columns an `UPDATE` named.
+- **Saving the same value again.** If an assistant saves the price that the manager got wrong, the row
+  doesn't change, but the assistant may have agreed with it. Separate triggers note which columns an `UPDATE` named.
 - **What triggers don't see.** `TRUNCATE` is blocked on tracked tables. Schema changes are noticed, and
   the preview mentions them.
 - **What the log doesn't hold.** A `redact` rule keeps a column out, and `jsonb` can't store everything
@@ -63,7 +63,7 @@ same data, and most of its rules can be tested in milliseconds.
 | Changed a primary key               | Nothing by itself                                      | Always                                                            |
 
 **Counters.** Stock is 100. A mistake takes away 40, and then 10 are sold, which leaves 50. The old
-value, 100, would bring back shoes that were sold. Unwind adds the 40 back and gets 90.
+value, 100, would bring back items that were sold. Unwind adds the 40 back and gets 90.
 
 **Copies.** An order stores the price on the day it was placed. Nothing in the database says that the
 number came from the product, so a person has to say it once, as a rule.

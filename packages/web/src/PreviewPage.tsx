@@ -1,11 +1,8 @@
 import type { Answer, LineView, PreviewView, QuestionView, ResultView } from '@unwind/core';
 import { useEffect, useRef, useState } from 'react';
 import { messageOf, UnknownOutcomeError, type Api } from './api.js';
-import { Heading, Problem, Rows, Time } from './parts.js';
+import { Heading, Icon, Problem, Rows, Time } from './parts.js';
 import { ResultPage } from './ResultPage.js';
-
-/** A question with this many rows or fewer shows them without being asked. */
-const FEW = 5;
 
 type Answers = Readonly<Record<string, Answer>>;
 
@@ -100,12 +97,30 @@ export function PreviewPage({ api, id, mayUndo }: PreviewProps): React.JSX.Eleme
   const possible = changes.length > 0 || questions.length > 0;
   return (
     <>
-      <a href="#/">← All actions</a>
-      <Heading>Undo: {action.label ?? 'no description'}</Heading>
-      <p>
-        Made by {action.actor ?? 'someone unknown'}, <Time at={action.at} />.{' '}
-        {!alreadyUndone && <strong>Nothing has been changed yet.</strong>}
-      </p>
+      <div className="top">
+        <div>
+          <a className="back" href="#/">
+            <Icon name="back" /> Back to what was done
+          </a>
+          <Heading>Undo: {action.label ?? 'no description'}</Heading>
+          <p>
+            Made by {action.actor ?? 'someone unknown'}, <Time at={action.at} />.
+          </p>
+        </div>
+        {!alreadyUndone && (
+          <div className="state">
+            <span className="pill">
+              <Icon name="shield" /> Nothing has been changed yet.
+            </span>
+            {mayUndo && questions.length > 0 && (
+              <span className={open > 0 ? 'pill' : 'pill good'}>
+                <Icon name={open > 0 ? 'question' : 'check'} />
+                {questions.length - open} of {questions.length} answered
+              </span>
+            )}
+          </div>
+        )}
+      </div>
       {outdated && (
         <Problem>
           Something changed after you opened the preview, so the undo did not happen. This is the
@@ -113,64 +128,90 @@ export function PreviewPage({ api, id, mayUndo }: PreviewProps): React.JSX.Eleme
         </Problem>
       )}
 
-      {changes.length > 0 && (
-        <section>
-          <h2>What the undo will do</h2>
-          <Lines lines={changes} />
-        </section>
-      )}
-      {(kept.length > 0 || notes.length > 0 || impossible.length > 0) && (
-        <section>
-          <h2>What stays as it is</h2>
-          <Lines lines={kept} />
-          {impossible.length > 0 && (
-            <ul className="lines">
-              {impossible.map((question) => (
-                <li key={question.id}>
-                  {question.title}
-                  <p>{question.explanation}</p>
-                  <Rows {...question} undoneTitle="Before" />
-                </li>
-              ))}
-            </ul>
+      <div className="columns">
+        <div className="facts">
+          {changes.length > 0 && (
+            <section>
+              <h2>
+                <Icon name="undo" /> What the undo will do
+              </h2>
+              <Lines lines={changes} />
+            </section>
           )}
-          <Sentences lines={notes} />
-        </section>
-      )}
-      {warnings.length > 0 && (
-        <section>
-          <h2>Good to know</h2>
-          <Sentences lines={warnings} />
-        </section>
-      )}
-      {questions.length > 0 && (
-        <section>
-          <h2>
-            {!mayUndo
-              ? 'What someone has to decide'
-              : questions.length === 1
-                ? 'You decide'
-                : `You decide: ${questions.length} questions`}
-          </h2>
-          {questions.map((question) => (
-            <Question
-              key={question.id}
-              question={question}
-              answer={answers[question.id]}
-              mayAnswer={mayUndo}
-              onAnswer={(answer) => {
-                setAnswers((given) => ({ ...given, [question.id]: answer }));
-              }}
-            />
-          ))}
-        </section>
-      )}
+          {(kept.length > 0 || notes.length > 0 || impossible.length > 0) && (
+            <section>
+              <h2 className="good">
+                <Icon name="check" /> What stays as it is
+              </h2>
+              <Lines lines={kept} />
+              {impossible.length > 0 && (
+                <ul className="lines">
+                  {impossible.map((question) => (
+                    <li key={question.id}>
+                      {question.title}
+                      <p>{question.explanation}</p>
+                      <Rows {...question} undoneTitle="Before" />
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <Sentences lines={notes} />
+            </section>
+          )}
+          <section className="low">
+            <h2>
+              <Icon name="info" /> Good to know
+            </h2>
+            <Sentences lines={warnings} />
+            <p>
+              Unwind never silently overwrites later work. It can’t see actions that never happened
+              because of the mistake, such as customers who left without ordering.
+            </p>
+          </section>
+        </div>
+        <div className="questions">
+          {questions.length > 0 && (
+            <section>
+              <h2>
+                <Icon name="question" />
+                {!mayUndo
+                  ? 'What someone has to decide'
+                  : questions.length === 1
+                    ? 'You decide'
+                    : `You decide: ${questions.length} questions`}
+              </h2>
+              {questions.map((question, index) => (
+                <Question
+                  key={question.id}
+                  number={questions.length > 1 ? index + 1 : undefined}
+                  question={question}
+                  answer={answers[question.id]}
+                  mayAnswer={mayUndo}
+                  onAnswer={(answer) => {
+                    setAnswers((given) => ({ ...given, [question.id]: answer }));
+                  }}
+                />
+              ))}
+            </section>
+          )}
+        </div>
+      </div>
 
       {problem !== undefined && <Problem>{problem} Nothing was changed.</Problem>}
       {!mayUndo ? (
-        <p>Your account may only look. Someone who may undo sees the same preview.</p>
+        <p className="bar">
+          Your account may only look. Someone who may undo sees the same preview.
+        </p>
       ) : possible ? (
-        <div className="decide">
+        <div className="bar">
+          <span>
+            <strong id="open-questions" role="status">
+              {open > 0
+                ? `Answer ${open === 1 ? 'one more question' : `${open} more questions`} first.`
+                : questions.length > 0 && 'Every question is answered.'}
+            </strong>{' '}
+            <small className="wide">Nothing has been changed yet.</small>
+          </span>
           <button
             type="button"
             disabled={open > 0}
@@ -181,10 +222,6 @@ export function PreviewPage({ api, id, mayUndo }: PreviewProps): React.JSX.Eleme
           >
             Undo this…
           </button>
-          <span id="open-questions" role="status">
-            {open > 0 &&
-              `Answer ${open === 1 ? 'one more question' : `${open} more questions`} first.`}
-          </span>
         </div>
       ) : (
         !alreadyUndone && <p>There is nothing to undo.</p>
@@ -237,6 +274,8 @@ function Sentences({ lines }: { lines: readonly string[] }): React.JSX.Element |
 }
 
 interface QuestionProps {
+  /** Undefined if it is the only one. */
+  number: number | undefined;
   question: QuestionView;
   answer: Answer | undefined;
   mayAnswer: boolean;
@@ -244,13 +283,17 @@ interface QuestionProps {
 }
 
 /** No answer is chosen in advance, so that every one of them is somebody's decision. */
-function Question({ question, answer, mayAnswer, onAnswer }: QuestionProps): React.JSX.Element {
-  const { id, title, explanation, options, total } = question;
+function Question(props: QuestionProps): React.JSX.Element {
+  const { number, question, answer, mayAnswer, onAnswer } = props;
+  const { id, title, explanation, options } = question;
   return (
     <fieldset>
-      <legend>{title}</legend>
+      <legend>
+        {number !== undefined && <span className="tag">Question {number}</span>}
+        {title}
+      </legend>
       <p>{explanation}</p>
-      <Rows {...question} undoneTitle="If put back" open={total <= FEW} />
+      <Rows {...question} undoneTitle="If put back" />
       {(mayAnswer ? options : []).map(({ value, label }) => (
         <label key={value} className="choice">
           <input
