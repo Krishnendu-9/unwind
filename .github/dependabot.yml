@@ -44,7 +44,7 @@ updates:
 
   # test/support/postgres.ts has the same images, and a test says so if it is forgotten.
   - package-ecosystem: docker-compose
-    directories: [/, /demo, /demo/live]
+    directories: [/, /demo, /demo/live, /demo/monitoring]
     schedule:
       interval: monthly
     groups:
