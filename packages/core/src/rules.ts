@@ -29,6 +29,11 @@ export type NewRule =
   /** The column's values are kept out of the log, like a password's. An undo can't restore them. */
   | (RuleBase & { kind: 'redact' });
 
+/** PostgreSQL takes `0` or `-` for the internal number of a table. Nobody who types that means it. */
+function asName(table: string): string {
+  return /^(\d+|-)$/.test(table) ? `"${table}"` : table;
+}
+
 /** Adds a rule that applies straight away. Returns its id. */
 export async function addRule(db: Pool | PoolClient, rule: NewRule): Promise<number> {
   const copy = rule.kind === 'copy' ? rule : undefined;
@@ -37,9 +42,9 @@ export async function addRule(db: Pool | PoolClient, rule: NewRule): Promise<num
     `select unwind.add_rule($1, $2::regclass, $3, $4::regclass, $5, $6, $7, $8) as id`,
     [
       rule.kind,
-      rule.table,
+      asName(rule.table),
       rule.column,
-      copy?.sourceTable ?? null,
+      copy ? asName(copy.sourceTable) : null,
       copy?.sourceColumn ?? null,
       join ? JSON.stringify(join) : null,
       rule.kind === 'counter' ? (rule.minValue ?? null) : null,
@@ -57,7 +62,7 @@ async function joinThrough(
 ): Promise<Record<string, string>> {
   const { rows } = await db.query<{ child: string | null; parent: string | null }>(
     'select unwind.qualified_name($1::regclass) as child, unwind.qualified_name($2::regclass) as parent',
-    [table, sourceTable],
+    [asName(table), asName(sourceTable)],
   );
   const { child, parent } = rows[0] ?? {};
   const facts = child ? (await loadTableFacts(db, [child]))[child] : undefined;

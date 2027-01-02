@@ -5,7 +5,7 @@ import { fastify, type FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import { addSignIn, CompanyDoor, type CompanySignIn } from './company-sign-in.js';
 import { answerError } from './errors.js';
-import { createGuard, nameOf } from './guard.js';
+import { createGuard, nameOf, type RequestLimits } from './guard.js';
 import { addHealth } from './health.js';
 import { Metrics } from './metrics.js';
 import { openApi } from './openapi.js';
@@ -71,6 +71,8 @@ export interface ServerOptions {
   previewSeconds?: number;
   /** An undo that writes to more rows than this has to be confirmed by a second person. */
   secondPersonOver?: number;
+  /** How many requests are too many. */
+  maxRequests?: RequestLimits;
   /** Lets people sign in with their company's account. Access tokens work too. */
   companySignIn?: CompanySignIn;
 }
@@ -96,6 +98,7 @@ export async function createServer(
     maxRows = MAX_ROWS,
     previewSeconds = PREVIEW_SECONDS,
     secondPersonOver = Infinity,
+    maxRequests = {},
     companySignIn,
   }: ServerOptions,
 ): Promise<FastifyInstance> {
@@ -116,6 +119,10 @@ export async function createServer(
       'x-request-id': request.id,
       'content-security-policy':
         "default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      'cross-origin-embedder-policy': 'require-corp',
+      'cross-origin-opener-policy': 'same-origin',
+      'cross-origin-resource-policy': 'same-origin',
+      'permissions-policy': 'camera=(), geolocation=(), microphone=(), payment=(), usb=()',
       'referrer-policy': 'no-referrer',
       'x-content-type-options': 'nosniff',
     });
@@ -145,7 +152,7 @@ export async function createServer(
   app.get('/openapi.json', () => openApi);
   const door = companySignIn && new CompanyDoor(companySignIn);
   addSignIn(app, pool, door, { onError, onWarning, metrics });
-  const letIn = createGuard(pool, onWarning, metrics, door);
+  const letIn = createGuard(pool, onWarning, metrics, door, maxRequests);
   app.get('/metrics', { onRequest: letIn }, (_request, reply) =>
     reply.type(Metrics.contentType).send(metrics.read()),
   );

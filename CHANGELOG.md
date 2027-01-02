@@ -17,6 +17,7 @@ What is new in each version of Unwind, with the newest version first.
 - The server describes its API at `/openapi.json`.
 - `/metrics` also shows the connections to the database and how many lists of actions wait. `demo/monitoring`
   has a dashboard for Grafana and alerts for Prometheus.
+- The server sends four more headers that keep other web sites away from it.
 
 ### Changed
 

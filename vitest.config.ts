@@ -90,6 +90,17 @@ export default defineConfig({
         },
       },
       {
+        // Only runs through `npm run test:scan`. Two tools that we didn't write attack the server.
+        resolve,
+        test: {
+          name: 'scan',
+          include: ['test/scan/**/*.test.ts'],
+          globalSetup: [...globalSetup, 'test/support/build-page.ts'],
+          testTimeout: 30 * MINUTE,
+          ...patient,
+        },
+      },
+      {
         // Only runs through `npm run measure`. It prints the numbers for docs/results.md.
         resolve,
         test: {

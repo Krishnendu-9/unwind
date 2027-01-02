@@ -15,6 +15,14 @@ const MAX_REQUESTS = 300;
 /** Requests with a right token that an address may send within a minute. An office can share one. */
 const MAX_REQUESTS_OF_ADDRESS = 1_200;
 
+/** How many requests may come within a minute. */
+export interface RequestLimits {
+  /** From one account, wherever it is used. 300 unless given. */
+  account?: number;
+  /** From all accounts at one address. 1,200 unless given. */
+  address?: number;
+}
+
 /** Different tokens from one address that may wait for others to be looked up. */
 const MAX_WAITING = 300;
 
@@ -63,11 +71,15 @@ export function createGuard(
   pool: Pool,
   onWarning: (text: string) => void,
   metrics: Metrics,
-  door?: CompanyDoor,
+  door: CompanyDoor | undefined,
+  {
+    account: eachAccount = MAX_REQUESTS,
+    address: eachAddress = MAX_REQUESTS_OF_ADDRESS,
+  }: RequestLimits,
 ): Hook {
   const wrongTokens = new Limiter(MAX_WRONG_TOKENS);
-  const byAccount = new Limiter(MAX_REQUESTS);
-  const byAddress = new Limiter(MAX_REQUESTS_OF_ADDRESS);
+  const byAccount = new Limiter(eachAccount);
+  const byAddress = new Limiter(eachAddress);
   const reports = new Limiter(MAX_REPORTS);
   const tries = new Tries(wrongTokens, MAX_WAITING);
   type Found = Outcome<FoundAccount | undefined>;

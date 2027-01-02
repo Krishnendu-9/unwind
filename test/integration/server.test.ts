@@ -141,7 +141,11 @@ describe('who gets in', () => {
     expect(page.headers['content-type']).toContain('text/html');
     expect(page.headers['content-security-policy']).toContain("default-src 'self'");
     expect(page.headers['content-security-policy']).toContain("frame-ancestors 'none'");
-    expect(page.headers['x-content-type-options']).toBe('nosniff');
+    expect(page.headers).toMatchObject({
+      'x-content-type-options': 'nosniff',
+      'cross-origin-opener-policy': 'same-origin',
+      'cross-origin-resource-policy': 'same-origin',
+    });
     const list = await server.inject({
       url: '/api/actions',
       headers: { authorization: `Bearer ${token}` },
@@ -828,7 +832,13 @@ describe('rules', () => {
       status: 400,
       body: { error: expect.stringContaining('must be a whole number') as string },
     });
-    expect((await add({ kind: 'ignore', table: 'nowhere', column: 'x' })).status).toBe(400);
+    // PostgreSQL would take the second one for the internal number of a table.
+    for (const table of ['nowhere', '0']) {
+      expect(await add({ kind: 'ignore', table, column: 'x' })).toMatchObject({
+        status: 400,
+        body: { error: expect.stringContaining(table) as string },
+      });
+    }
     expect((await add({ kind: 'magic', table: 'products', column: 'name' })).status).toBe(400);
     expect((await add({ kind: 'copy', table: 'orders', column: 'unit_price' })).status).toBe(400);
     expect(await add({ kind: 'counter', table: 'products', column: 'stock' })).toMatchObject({

@@ -936,3 +936,8 @@ Each entry says what was chosen, what else was considered, and why.
 
 **Chosen:** Prometheus and Grafana as an addition to the demo's Compose file, with one dashboard and five alerts. **Alternative:** only name the numbers in the documentation.
 **Why:** numbers are of no use until somebody looks at them, and choosing the right ones takes longer than importing a file. A test checks that the dashboard and the alerts only ask for numbers that exist. The connections to the database and the queue of the lists were missing, which are the first things to look at if Unwind is slow.
+
+### 182. Let tools that we didn't write attack the server
+
+**Chosen:** Schemathesis and ZAP attack a real server with a real database, signed in as an admin, for every pull request and after every change. Both are pinned. Anything they report fails the run, also a hint, unless it is on a list with the reason. **Alternative:** only our own attacks.
+**Why:** whoever writes the code tests what they thought of. Schemathesis invents requests from the description of the API and checks the answers against it. ZAP tries what is known to work on other servers. The limit on requests is raised for them, because otherwise they would mostly be turned away and find nothing. Afterwards, the server must not have reported a fault, and the log must still match its seals. Their first runs found no way in. They led to four more headers and to a clear message for a table named like a number.

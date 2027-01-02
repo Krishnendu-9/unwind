@@ -27,6 +27,7 @@
     "test:web": "vitest run --project web",
     "test:property": "vitest run --project property",
     "test:concurrency": "vitest run --project concurrency",
+    "test:scan": "vitest run --project scan",
     "coverage": "npm test -- --coverage",
     "measure": "vitest run --project measure",
     "bench": "vitest run --project bench",

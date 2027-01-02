@@ -110,6 +110,16 @@ Nothing can stop these. `unwind verify` shows them, if the log was sealed before
 | have it change what an undo does | It can only suggest. A person approves each rule | [cannot change what an undo does until a person approves them](test/integration/suggestions.test.ts) |
 | get data out through it          | It is sent names and types, never what rows hold | [describe only tracked tables, and never what they hold](test/integration/suggestions.test.ts)       |
 
+### By tools that we didn't write
+
+Before every change is merged, [Schemathesis](https://schemathesis.readthedocs.io) sends about a thousand
+made-up requests to the API, and [ZAP](https://www.zaproxy.org) tries its known attacks on the API and the
+page, both as an admin. Neither may find anything, the server may not report a fault, and the log has to match
+its seals afterwards. To try it: `npm run test:scan`. What ZAP mentions and we left as it is stands with its
+reason in [test/scan/zap.test.ts](test/scan/zap.test.ts).
+
+No person outside this project has tested its security yet.
+
 ## What it doesn't protect against
 
 - **Someone with full rights, before the next seal.** A superuser or a member of `unwind_owner` can change what `unwind seal` hasn't covered yet, or stop the recording. Someone who controls the server can also show one thing to `unwind verify` and another to everyone else.
