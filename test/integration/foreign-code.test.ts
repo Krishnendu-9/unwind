@@ -289,12 +289,17 @@ describe('approval', () => {
     await asMallory(`create or replace function wait() returns trigger language plpgsql as
         $$ begin perform pg_advisory_xact_lock(4681); return null; end $$;
       ${TRIGGER} wait()`);
+    // An undo that waits for longer than a part of this starts again, and would only see the code
+    // that was put back. The operator hasn't connected yet, so this counts for the undo.
+    await pool.query(`do $$ begin
+      execute format('alter database %I set deadlock_timeout = ''60s''', current_database());
+    end $$`);
     const id = await act(WRONG_PRICE);
     await approve('function public.wait()');
     const preview = await plan(operator, id);
     const result = await withConnection(pool, async (other) => {
       await other.query('select pg_advisory_lock(4681)');
-      const undoing = apply(operator, id, preview);
+      const undoing = apply(operator, id, preview, { lockTimeoutMs: 60_000 });
       await waitUntilBlocked(pool);
       const { rows } = await pool.query<{ source: string }>(
         "select pg_get_functiondef('wait()'::regprocedure) as source",
