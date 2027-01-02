@@ -10,7 +10,8 @@ const rows = attacks
 it('names a test that exists for every attack in SECURITY.md', () => {
   expect(rows.length).toBeGreaterThan(20);
   const wrong = rows.filter((row) => {
-    const [, name, file] = /\[([^\]]+)\]\((test\/[^)]+\.test\.ts)\) *\|$/.exec(row) ?? [];
+    const [, name, file] =
+      /\[([^\]]+)\]\(((?:test|packages)\/[^)]+\.test\.ts)\) *\|$/.exec(row) ?? [];
     // The name has to be the title of a test, and not of one that is skipped.
     const title = `(?:\\bit|\\]\\)|\\))\\('${name?.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') ?? ''}',`;
     return !name || !file || !new RegExp(title).test(readFileSync(file, 'utf8'));

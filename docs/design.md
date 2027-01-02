@@ -128,6 +128,11 @@ The web page connects as one `unwind_operator` for everyone, so the server also 
 Each person has an account with a random token and a role: `viewer`, `operator` or `admin`. The database
 stores only a hash of the token, and the server can look up a token but can't create accounts.
 
+Instead of a token, a person can have an account at the company. Unwind sends the browser there and gets
+a signed answer that says who it is. What they may do still comes from the account here, and is looked up
+for every request. In between, the browser holds a cookie with a random number, and the server remembers
+whose it is.
+
 ## Noticing a changed log
 
 Whoever has full rights on a database can change anything in it, also this log. `unwind seal` makes that

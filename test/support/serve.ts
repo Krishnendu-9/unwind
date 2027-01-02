@@ -7,9 +7,16 @@ export interface RunningUnwind {
 }
 
 /** Runs `unwind serve` as a person would, on any free port. */
-export async function serveUnwind(
+export function serveUnwind(
   databaseUrl: string,
   ...options: readonly string[]
+): Promise<RunningUnwind> {
+  return serveWith({ DATABASE_URL: databaseUrl }, options);
+}
+
+export async function serveWith(
+  env: Readonly<Record<string, string>>,
+  options: readonly string[],
 ): Promise<RunningUnwind> {
   let out = '';
   let err = '';
@@ -18,7 +25,7 @@ export async function serveUnwind(
     finish = resolve;
   });
   const running = run(['serve', '--port', '0', ...options], {
-    env: { DATABASE_URL: databaseUrl },
+    env,
     user: 'tester',
     out: (text) => (out += text),
     err: (text) => (err += text),

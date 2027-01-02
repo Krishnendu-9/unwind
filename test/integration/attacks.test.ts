@@ -192,6 +192,7 @@ describe('someone who looks for a right that was given by accident', () => {
         "unwind_operator: execute decide_rule",
         "unwind_operator: execute exact_time",
         "unwind_operator: execute find_account",
+        "unwind_operator: execute find_company_account",
         "unwind_operator: execute find_undo_request",
         "unwind_operator: execute finish_undo",
         "unwind_operator: execute foreign_code",

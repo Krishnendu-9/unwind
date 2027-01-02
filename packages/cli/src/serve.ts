@@ -1,14 +1,14 @@
 import { isIP } from 'node:net';
 import { describeError, hasAccounts, printable } from '@unwind/core';
 import { noMore, UsageError } from './args.js';
-import { EXIT, type Command } from './command.js';
-import type { ServerOptions } from '@unwind/server';
+import { EXIT, type Command, type Flags } from './command.js';
+import type { CompanySignIn, ServerOptions } from '@unwind/server';
 
 const LOCAL = ['127.0.0.1', '::1', 'localhost'];
 
 export const serveCommand: Command = {
   usage:
-    'serve [--port 4680] [--host 127.0.0.1] [--proxy <addresses>] [--log text|json] [--second-person-over <rows>]',
+    'serve [--port 4680] [--host 127.0.0.1] [--proxy <addresses>] [--log text|json] [--second-person-over <rows>] [--company <issuer> --client <id> --address <url> [--claim <name>]]',
   summary: 'Show actions and undo them on a web page',
   help: `  --port <number>  4680 unless given
   --host <name>    127.0.0.1 unless given, which only this computer can reach
@@ -20,13 +20,27 @@ export const serveCommand: Command = {
   --second-person-over <rows>
                    an undo that changes more rows than this waits until a second person confirms it
 
-  The page asks for an access token. To give someone one, run: unwind user add`,
+  The page asks for an access token. To give someone one, run: unwind user add
+
+  People can also sign in with their company's account, if it speaks OpenID Connect:
+
+  --company <issuer>  such as https://accounts.google.com
+  --client <id>       what the company calls this server. Its secret belongs in UNWIND_CLIENT_SECRET
+  --address <url>     where browsers reach this page, such as https://unwind.example.com. Tell the
+                      company that <url>/sign-in/back is where people come back to
+  --claim <name>      which of the company's facts says who somebody is: email unless given
+
+  Each person still needs an account here: unwind user add <name> --role <role> --sign-in <email>`,
   options: {
     port: { type: 'string' },
     host: { type: 'string' },
     proxy: { type: 'string' },
     log: { type: 'string' },
     'second-person-over': { type: 'string' },
+    company: { type: 'string' },
+    client: { type: 'string' },
+    address: { type: 'string' },
+    claim: { type: 'string' },
   },
   prepare: (args, flags) => {
     noMore(args);
@@ -38,7 +52,8 @@ export const serveCommand: Command = {
       throw new UsageError(`'${format}' is not a format for the log. Use text or json`);
     }
     const secondPersonOver = parseRows(flags.text('second-person-over'));
-    return async ({ pool, out, err, untilStopped }) => {
+    const company = parseCompany(flags);
+    return async ({ env, pool, out, err, untilStopped }) => {
       // Loaded here, so that the other commands don't have to wait for it.
       const { createServer, findWebPage } = await import('@unwind/server');
       const server = await createServer(pool, {
@@ -46,6 +61,12 @@ export const serveCommand: Command = {
         ...(format === 'json' ? jsonLog(err) : textLog(err)),
         ...(proxy !== undefined && { proxy }),
         ...(secondPersonOver !== undefined && { secondPersonOver }),
+        ...(company && {
+          companySignIn: {
+            ...company,
+            ...(env.UNWIND_CLIENT_SECRET && { clientSecret: env.UNWIND_CLIENT_SECRET }),
+          },
+        }),
       });
       try {
         const address = await server.listen({ port, host });
@@ -129,6 +150,43 @@ function parseProxy(text: string | undefined): string | undefined {
     }
   }
   return text;
+}
+
+/** All of it or nothing. What the provider says about somebody must not travel unprotected. */
+function parseCompany(flags: Flags): CompanySignIn | undefined {
+  const given = ['company', 'client', 'address', 'claim'].filter(
+    (name) => flags.text(name) !== undefined,
+  );
+  if (given.length === 0) {
+    return undefined;
+  }
+  const clientId = flags.text('client');
+  if (!given.includes('company') || !clientId || !given.includes('address')) {
+    throw new UsageError('--company, --client and --address belong together');
+  }
+  const claim = flags.text('claim');
+  const address = parseAddress('address', flags.text('address') ?? '');
+  if (address.pathname !== '/' || address.search !== '') {
+    throw new UsageError('--address has to end after the name, without a path');
+  }
+  return {
+    issuer: parseAddress('company', flags.text('company') ?? '').href,
+    clientId,
+    address: address.origin,
+    ...(claim !== undefined && { claim }),
+  };
+}
+
+function parseAddress(option: string, text: string): URL {
+  const url = URL.canParse(text) ? new URL(text) : undefined;
+  const isSafe =
+    url?.protocol === 'https:' ||
+    // To try it out. Nothing leaves this computer then.
+    (url?.protocol === 'http:' && LOCAL.includes(url.hostname.replace(/^\[|\]$/g, '')));
+  if (!url || !isSafe) {
+    throw new UsageError(`--${option} needs an address that starts with https://, not '${text}'`);
+  }
+  return url;
 }
 
 /** Zero means that every undo needs two people. */

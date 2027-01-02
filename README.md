@@ -156,6 +156,16 @@ A token runs out after 90 days. `npx unwind user renew asha` gives a new one, an
 number. With `npx unwind serve --second-person-over 1000`, an undo of more than 1,000 rows waits until
 somebody else has seen the same preview and confirmed it.
 
+People can also sign in with their company's account, if it speaks OpenID Connect, as Google, Microsoft,
+Okta and Keycloak do. Then there is no token to hand out or to lose:
+
+```
+npx unwind user add asha --role operator --sign-in asha@example.com
+npx unwind serve --company https://accounts.google.com --client <id> --address https://unwind.example.com
+```
+
+The company's secret for this server goes into the environment variable `UNWIND_CLIENT_SECRET`.
+
 Then open http://127.0.0.1:4680. Only your own computer can reach it. Read
 [the limits](docs/limits.md#the-web-page) before you use `--host` to let others in.
 After 10 wrong tokens within a minute, an address has to wait. If a server with HTTPS passes the

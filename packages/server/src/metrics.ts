@@ -90,7 +90,7 @@ export class Histogram<L extends Labels> {
 }
 
 /** Why a request was turned away before anything was done for it. */
-export type RefusalReason = 'wrong tokens' | 'requests' | 'queue';
+export type RefusalReason = 'wrong tokens' | 'requests' | 'queue' | 'sign-ins';
 
 /** What the server counts about itself, for Prometheus. No names, addresses or paths of anyone. */
 export class Metrics {
@@ -108,6 +108,10 @@ export class Metrics {
   readonly wrongTokens = new Counter<Record<string, never>>(
     'unwind_wrong_tokens_total',
     'Access tokens that belong to nobody',
+  );
+  readonly signIns = new Counter<{ result: 'done' | 'unknown' | 'failed' }>(
+    'unwind_company_sign_ins_total',
+    'People who came back from the company, by whether they have an account here',
   );
   readonly refused = new Counter<{ reason: RefusalReason }>(
     'unwind_refused_requests_total',
@@ -133,6 +137,7 @@ export class Metrics {
       ...this.requests.read(),
       ...this.undos.read(),
       ...this.wrongTokens.read(),
+      ...this.signIns.read(),
       ...this.refused.read(),
       ...gauge(
         'unwind_queue_running',

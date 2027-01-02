@@ -2,12 +2,28 @@ import { useState } from 'react';
 import { messageOf, signIn, type Session } from './api.js';
 import { ThemeButton } from './theme.js';
 
+const WANTED = 'unwind-wanted';
+
+/** The company's page comes in between, and the browser forgets what was open here. */
+function keepWantedPage(): void {
+  const { hash } = window.location;
+  sessionStorage.setItem(WANTED, hash.startsWith('#/sign-in/') ? '' : hash);
+}
+
+export function takeWantedPage(): string {
+  const wanted = sessionStorage.getItem(WANTED) ?? '';
+  sessionStorage.removeItem(WANTED);
+  return wanted;
+}
+
 interface Props {
   problem: string | undefined;
+  /** Whether people can sign in with the company's account. Undefined while that isn't known. */
+  company: boolean | undefined;
   onSignIn: (session: Session) => void;
 }
 
-export function SignInPage({ problem: earlier, onSignIn }: Props): React.JSX.Element {
+export function SignInPage({ problem: earlier, company, onSignIn }: Props): React.JSX.Element {
   const [token, setToken] = useState('');
   const [problem, setProblem] = useState(earlier);
   const [busy, setBusy] = useState(false);
@@ -60,6 +76,14 @@ export function SignInPage({ problem: earlier, onSignIn }: Props): React.JSX.Ele
         }}
       >
         <h2>Sign in</h2>
+        {company && (
+          <>
+            <a className="button" href="/sign-in/start" onClick={keepWantedPage}>
+              Continue with your company's account
+            </a>
+            <p>Or with an access token:</p>
+          </>
+        )}
         <label>
           Access token
           <input

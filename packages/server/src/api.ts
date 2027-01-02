@@ -10,6 +10,14 @@ export interface Me extends Account {
   tables: string[] | null;
 }
 
+/** How people can sign in here. Anyone may ask. */
+export interface SignInOptions {
+  /** Whether the company's account works. An access token always does. */
+  company: boolean;
+  /** Whether this browser already has done that. */
+  signedIn: boolean;
+}
+
 export interface PreviewResponse extends PreviewView {
   /**
    * Somebody asked for exactly this undo, and somebody else has to confirm it. That is done by

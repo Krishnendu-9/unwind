@@ -18,13 +18,21 @@ use every address that has no role next to it.
 | `POST /api/rules/:id/approve` | Uses a suggested or rejected rule. Role: `admin`                                        |
 | `POST /api/rules/:id/reject`  | Stops using a rule. Role: `admin`                                                       |
 
-These are outside `/api`:
+These are outside `/api`. The ones for signing in are for the web page, and apart from the first they only
+exist with `unwind serve --company`:
 
-| Address        | What it does                                                                                               |
-| -------------- | ---------------------------------------------------------------------------------------------------------- |
-| `GET /healthz` | 200 if the process works. Needs no token                                                                   |
-| `GET /readyz`  | 200 if the database can be used and is up to date, and otherwise 503. Needs no token                       |
-| `GET /metrics` | Numbers for Prometheus. Needs the token of any account, such as `unwind user add prometheus --role viewer` |
+| Address                | What it does                                                                                               |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `GET /healthz`         | 200 if the process works. Needs no token                                                                   |
+| `GET /readyz`          | 200 if the database can be used and is up to date, and otherwise 503. Needs no token                       |
+| `GET /metrics`         | Numbers for Prometheus. Needs the token of any account, such as `unwind user add prometheus --role viewer` |
+| `GET /sign-in/options` | Whether people can sign in with the company's account, and whether this browser has. Needs no token        |
+| `GET /sign-in/start`   | Sends the browser to the company                                                                           |
+| `GET /sign-in/back`    | Where the company sends it back to, with a cookie for the session if all is well                           |
+| `POST /sign-in/out`    | Ends the session                                                                                           |
+
+The cookie stands for a token only if the request also has the header `x-unwind-page: 1`, which no other
+web site can make a browser send.
 
 Every answer has the header `x-request-id`. After a 500 or 503 it is in the body too, as `requestId`,
 and the server's output has the reason under the same number. `unwind serve --log json` writes one JSON

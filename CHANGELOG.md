@@ -11,6 +11,10 @@ What is new in each version of Unwind, with the newest version first.
 - An account can be limited to some tables: `unwind user add <name> --role viewer --tables products`.
   `unwind user change` changes that later.
 
+- People can sign in with their company's account instead of a token: `unwind serve --company <issuer>` and
+  `unwind user add <name> --role <role> --sign-in <email>`. It works with any provider that speaks OpenID
+  Connect.
+
 ### Changed
 
 - `unwind prune` goes in steps of about 50,000 entries and no longer reads what it keeps. If it is stopped,

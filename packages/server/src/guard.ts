@@ -1,7 +1,8 @@
-import { findAccount, ROLES, type FoundAccount, type Role } from '@unwind/core';
+import { findAccount, findCompanyAccount, ROLES, type FoundAccount, type Role } from '@unwind/core';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
 import type { ErrorResponse } from './api.js';
+import { isFromPage, type CompanyDoor } from './company-sign-in.js';
 import { Limiter, networkOf, Tries, type Outcome } from './limits.js';
 import type { Metrics, RefusalReason } from './metrics.js';
 
@@ -58,7 +59,12 @@ export function needs(least: Role, toDoWhat: string): Hook {
 }
 
 /** Finds out who sent a request. Turns away strangers, and anyone who sends too many. */
-export function createGuard(pool: Pool, onWarning: (text: string) => void, metrics: Metrics): Hook {
+export function createGuard(
+  pool: Pool,
+  onWarning: (text: string) => void,
+  metrics: Metrics,
+  door?: CompanyDoor,
+): Hook {
   const wrongTokens = new Limiter(MAX_WRONG_TOKENS);
   const byAccount = new Limiter(MAX_REQUESTS);
   const byAddress = new Limiter(MAX_REQUESTS_OF_ADDRESS);
@@ -141,9 +147,16 @@ export function createGuard(pool: Pool, onWarning: (text: string) => void, metri
     if (found?.status === 'too many waiting') {
       return refuse(reply, 'requests', 'Too many requests from this address', 1);
     }
-    const account = found?.result;
+    // A cookie only counts for the page. Browsers also send it when another site asks them to.
+    const signIn = token === undefined && isFromPage(request) ? door?.whoSent(request) : undefined;
+    const account = signIn === undefined ? found?.result : await findCompanyAccount(pool, signIn);
     if (!account) {
-      const body: ErrorResponse = { error: 'This access token is not right.' };
+      const body: ErrorResponse = {
+        error:
+          token === undefined && door
+            ? 'You are not signed in.'
+            : 'This access token is not right.',
+      };
       return reply.code(401).send(body);
     }
     // Known, so it isn't a guess, and doesn't count as one.

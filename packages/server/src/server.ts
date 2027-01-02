@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fastify, type FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
+import { addSignIn, CompanyDoor, type CompanySignIn } from './company-sign-in.js';
 import { answerError } from './errors.js';
 import { createGuard, nameOf } from './guard.js';
 import { addHealth } from './health.js';
@@ -69,6 +70,8 @@ export interface ServerOptions {
   previewSeconds?: number;
   /** An undo that writes to more rows than this has to be confirmed by a second person. */
   secondPersonOver?: number;
+  /** Lets people sign in with their company's account. Access tokens work too. */
+  companySignIn?: CompanySignIn;
 }
 
 /** Finds the page that `npm run build` made. */
@@ -92,6 +95,7 @@ export async function createServer(
     maxRows = MAX_ROWS,
     previewSeconds = PREVIEW_SECONDS,
     secondPersonOver = Infinity,
+    companySignIn,
   }: ServerOptions,
 ): Promise<FastifyInstance> {
   const app = fastify({
@@ -136,7 +140,9 @@ export async function createServer(
   });
 
   addHealth(app, pool, onError);
-  const letIn = createGuard(pool, onWarning, metrics);
+  const door = companySignIn && new CompanyDoor(companySignIn);
+  addSignIn(app, pool, door, { onError, onWarning, metrics });
+  const letIn = createGuard(pool, onWarning, metrics, door);
   app.get('/metrics', { onRequest: letIn }, (_request, reply) =>
     reply.type(Metrics.contentType).send(metrics.read()),
   );

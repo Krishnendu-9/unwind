@@ -1,12 +1,23 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActionListPage } from './ActionListPage.js';
-import { createApi, type Session } from './api.js';
+import { createApi, signIn, signInOptions, signOut as endSession, type Session } from './api.js';
 import { Problem, Time } from './parts.js';
 import { PreviewPage } from './PreviewPage.js';
-import { SignInPage } from './SignInPage.js';
+import { SignInPage, takeWantedPage } from './SignInPage.js';
 import { ThemeButton } from './theme.js';
 
 const KEY = 'unwind-account';
+const SIGN_IN_PROBLEMS: Partial<Record<string, string>> = {
+  '#/sign-in/unknown':
+    'You are signed in with your company, but have no account here. Whoever manages the accounts can add one.',
+  '#/sign-in/failed': "Signing in with your company didn't work. Try again.",
+};
+
+/** What went wrong on the way back from the company. */
+function signInProblem(): string | undefined {
+  return SIGN_IN_PROBLEMS[window.location.hash];
+}
+
 const WEEK = 7 * 24 * 60 * 60 * 1000;
 
 function savedSession(): Session | undefined {
@@ -22,7 +33,9 @@ function openAction(): number | undefined {
 
 export function App(): React.JSX.Element {
   const [session, setSession] = useState(savedSession);
-  const [refused, setRefused] = useState<string>();
+  const [refused, setRefused] = useState(signInProblem);
+  /** Undefined until the server has said whether the company's account can be used. */
+  const [company, setCompany] = useState<boolean>();
   const [actionId, setActionId] = useState(openAction);
   const [openedAt] = useState(Date.now);
 
@@ -37,30 +50,59 @@ export function App(): React.JSX.Element {
     };
   }, []);
 
-  const signOut = useCallback((): void => {
+  const forget = useCallback((): void => {
     sessionStorage.removeItem(KEY);
     setSession(undefined);
   }, []);
+  const enter = useCallback((next: Session): void => {
+    sessionStorage.setItem(KEY, JSON.stringify(next));
+    setRefused(undefined);
+    setSession(next);
+  }, []);
+
+  useEffect(() => {
+    if (session) {
+      return;
+    }
+    let gone = false;
+    void signInOptions()
+      .then(async (options) => {
+        if (options.signedIn) {
+          const next = await signIn(null);
+          if (!gone) {
+            window.location.hash = takeWantedPage();
+            enter(next);
+          }
+        }
+        setCompany(options.company);
+      })
+      .catch(() => {
+        // Then the token is left, and trying that says what is wrong.
+        setCompany(false);
+      });
+    return () => {
+      gone = true;
+    };
+  }, [session, enter]);
 
   const api = useMemo(
     () =>
       session &&
       createApi(session, (reason) => {
         setRefused(reason);
-        signOut();
+        forget();
       }),
-    [session, signOut],
+    [session, forget],
   );
 
   if (!session || !api) {
     return (
       <SignInPage
+        // The problem may come from a request that was answered after this was first shown.
+        key={refused}
         problem={refused}
-        onSignIn={(next) => {
-          sessionStorage.setItem(KEY, JSON.stringify(next));
-          setRefused(undefined);
-          setSession(next);
-        }}
+        company={company}
+        onSignIn={enter}
       />
     );
   }
@@ -78,7 +120,16 @@ export function App(): React.JSX.Element {
             <strong>{session.name}</strong> ({session.role})
           </span>
           <ThemeButton />
-          <button type="button" className="quiet" onClick={signOut}>
+          <button
+            type="button"
+            className="quiet"
+            onClick={() => {
+              // If this fails, the session still ends by itself.
+              void endSession(session)
+                .catch(() => undefined)
+                .finally(forget);
+            }}
+          >
             Sign out
           </button>
         </span>

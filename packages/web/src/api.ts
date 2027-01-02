@@ -5,11 +5,13 @@ import type {
   ErrorResponse,
   Me,
   PreviewResponse,
+  SignInOptions,
 } from '@unwind/server';
 
 /** Who is using the page. Kept until the browser tab is closed. */
 export interface Session extends Me {
-  token: string;
+  /** Null if the company's account was used. Then the browser has a cookie that no script can read. */
+  token: string | null;
 }
 
 /** The server explained why it can't do this. */
@@ -24,21 +26,42 @@ export interface Api {
   apply: (id: number, request: ApplyRequest) => Promise<ApplyResponse>;
 }
 
+/** Another site can't send this, so the server knows that the request comes from this page. */
+const FROM_PAGE = { 'x-unwind-page': '1' };
+
 const NO_ANSWER = "The server doesn't answer. Is it still running?";
 
-function request(token: string, method: string, path: string, body?: object): Promise<Response> {
+function request(
+  token: string | null,
+  method: string,
+  path: string,
+  body?: object,
+): Promise<Response> {
   return fetch(`/api${path}`, {
     method,
     headers: {
-      authorization: `Bearer ${token}`,
+      ...(token === null ? FROM_PAGE : { authorization: `Bearer ${token}` }),
       ...(body && { 'content-type': 'application/json' }),
     },
     ...(body && { body: JSON.stringify(body) }),
   });
 }
 
-/** Finds out whose token this is. */
-export async function signIn(token: string): Promise<Session> {
+/** Whether the company's account can be used here, and whether this browser already did. */
+export async function signInOptions(): Promise<SignInOptions> {
+  const reply = await fetch('/sign-in/options');
+  return reply.ok ? ((await reply.json()) as SignInOptions) : { company: false, signedIn: false };
+}
+
+/** Ends what the company's account started. A token has nothing to end. */
+export async function signOut({ token }: Session): Promise<void> {
+  if (token === null) {
+    await fetch('/sign-in/out', { method: 'POST', headers: FROM_PAGE });
+  }
+}
+
+/** Finds out whose token this is, or with null, who signed in with the company's account. */
+export async function signIn(token: string | null): Promise<Session> {
   let reply: Response;
   try {
     reply = await request(token, 'GET', '/me');

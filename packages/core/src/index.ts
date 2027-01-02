@@ -1,7 +1,9 @@
 export {
   addAccount,
+  addCompanyAccount,
   changeAccount,
   findAccount,
+  findCompanyAccount,
   hasAccounts,
   listAccounts,
   removeAccount,
@@ -9,8 +11,10 @@ export {
   renderAccounts,
   ROLES,
   type Account,
+  type AccountChange,
   type FoundAccount,
   type NewAccount,
+  type NewCompanyAccount,
   type Role,
   type StoredAccount,
 } from './accounts.js';

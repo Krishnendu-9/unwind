@@ -23,16 +23,29 @@ production, and only the newest version gets fixes.
 
 ### From the network
 
-| Someone tries to                                    | What stops them                                                | Test                                                                                                                   |
-| --------------------------------------------------- | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| use the API without signing in                      | Every address asks for the token, even one that doesn't exist  | [refuses every API path without the right token, and says nothing about the database](test/integration/server.test.ts) |
-| guess a token                                       | Tokens are random, and 10 wrong ones a minute are the limit    | [stops an address that guesses the token, and says so once](test/integration/server.test.ts)                           |
-| get around that limit with many guesses at once     | A guess counts before it is looked up                          | [cannot be found out by guessing many tokens at the same moment](test/integration/accounts.test.ts)                    |
-| get around it with a made-up address                | Only a proxy that was named is believed                        | [believes only a proxy that it was told about who is asking](test/integration/server.test.ts)                          |
-| learn about the database from an error              | Only the server's own log has the reason                       | [tells strangers nothing about it, and the log everything: %s](test/integration/server.test.ts)                        |
-| lock others out from a web site they visit          | Requests without a token don't count                           | [does not count requests without a token, which any web site can make a browser send](test/integration/server.test.ts) |
-| use a signed-in person's browser, or frame the page | No cookies, no access for other sites, a strict content policy | [serves the page to anyone, and does not let other sites use it](test/integration/server.test.ts)                      |
-| find tokens in a stolen database                    | Only hashes are stored                                         | [have long random tokens, which the database never sees](test/integration/accounts.test.ts)                            |
+| Someone tries to                                    | What stops them                                               | Test                                                                                                                   |
+| --------------------------------------------------- | ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| use the API without signing in                      | Every address asks for the token, even one that doesn't exist | [refuses every API path without the right token, and says nothing about the database](test/integration/server.test.ts) |
+| guess a token                                       | Tokens are random, and 10 wrong ones a minute are the limit   | [stops an address that guesses the token, and says so once](test/integration/server.test.ts)                           |
+| get around that limit with many guesses at once     | A guess counts before it is looked up                         | [cannot be found out by guessing many tokens at the same moment](test/integration/accounts.test.ts)                    |
+| get around it with a made-up address                | Only a proxy that was named is believed                       | [believes only a proxy that it was told about who is asking](test/integration/server.test.ts)                          |
+| learn about the database from an error              | Only the server's own log has the reason                      | [tells strangers nothing about it, and the log everything: %s](test/integration/server.test.ts)                        |
+| lock others out from a web site they visit          | Requests without a token don't count                          | [does not count requests without a token, which any web site can make a browser send](test/integration/server.test.ts) |
+| use a signed-in person's browser, or frame the page | No access for other sites, and a strict content policy        | [serves the page to anyone, and does not let other sites use it](test/integration/server.test.ts)                      |
+| find tokens in a stolen database                    | Only hashes are stored                                        | [have long random tokens, which the database never sees](test/integration/accounts.test.ts)                            |
+
+### Through the company's account
+
+| Someone tries to                              | What stops them                                                               | Test                                                                                                                       |
+| --------------------------------------------- | ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| sign in with an account that isn't known here | The company says who somebody is, and only accounts here say what they may do | [lets in nobody who has no account, and tells the owner of the server who tried](test/integration/company-sign-in.test.ts) |
+| make up the company's answer                  | Its signature is checked                                                      | [does not accept an answer that somebody else signed](test/integration/company-sign-in.test.ts)                            |
+| sign somebody in as another person            | Only the browser that asked can use the answer                                | [does not accept an answer that another browser asked for](test/integration/company-sign-in.test.ts)                       |
+| use an answer again                           | It counts once                                                                | [accepts an answer only once](test/integration/company-sign-in.test.ts)                                                    |
+| use the cookie from another site              | It only counts together with a header that other sites can't send             | [does nothing for a request that another site could have sent](test/integration/company-sign-in.test.ts)                   |
+| read the cookie with a script                 | Browsers keep it from scripts                                                 | [gives a session in a cookie that no script and no other site can use](test/integration/company-sign-in.test.ts)           |
+| use a session that was left open              | It ends after an hour without use, and after eight in any case                | [ends a session that nobody used for an hour](packages/server/src/sessions.test.ts)                                        |
+| go on after signing out                       | The server forgets the session                                                | [ends when the person signs out, also for a copy of the cookie](test/integration/company-sign-in.test.ts)                  |
 
 ### With an account
 
@@ -102,7 +115,8 @@ Nothing can stop these. `unwind verify` shows them, if the log was sealed before
 - **Someone with full rights, before the next seal.** A superuser or a member of `unwind_owner` can change what `unwind seal` hasn't covered yet, or stop the recording. Someone who controls the server can also show one thing to `unwind verify` and another to everyone else.
 - **Someone with the server's database password.** They can read the whole log and undo anything under any name. Only the database user is certain then.
 - **An approved account that means harm.** One `operator` can undo anything alone, unless you use `--second-person-over`. It is logged and can be undone again.
-- **A lost token.** It works until it runs out, or until the account is renewed or removed.
+- **A lost token.** It works until it runs out, or until the account is renewed or removed. With your company's account there is none to lose.
+- **Whoever runs your company's accounts.** With `--company`, they decide who somebody is, and can sign in as anyone who has an account here with `--sign-in`.
 - **A flood of requests from many addresses.** That is work for the server in front.
 - **Code that looks harmless.** Unwind shows it exactly, but a person has to understand it. Letters of different alphabets can look the same.
 

@@ -27,6 +27,12 @@ export function describeError(error: unknown): string {
     if (error.constraint === 'account_name') {
       return 'There is already an account with this name.';
     }
+    if (error.constraint === 'account_sign_in') {
+      return 'There is already an account for this person.';
+    }
+    if (error.constraint === 'account_has_a_way_in') {
+      return 'This account has no access token, so nobody could sign in with it any more. Give it one first: unwind user renew';
+    }
     if (error.constraint === 'account_admin_sees_all') {
       return 'An admin sees all tables, because the rules are about all of them.';
     }

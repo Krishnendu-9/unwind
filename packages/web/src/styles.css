@@ -479,9 +479,15 @@ button:disabled {
   cursor: not-allowed;
 }
 
-.card button[type='submit'] {
+.card button[type='submit'],
+.card > .button {
   width: 100%;
   padding-block: 0.7rem;
+}
+
+.card > .button {
+  display: block;
+  text-align: center;
 }
 
 :focus-visible {

@@ -96,7 +96,14 @@ What Unwind cannot see or does not support. This list grows as each part is buil
 
 ## The web page
 
-- An access token is all that someone needs to sign in. There is no password and no second step. It runs out after 90 days unless you choose otherwise, and tokens from before version 0.1.0 never do. If one gets lost, run `unwind user renew` or remove the account.
+- An access token is all that someone needs to sign in. There is no password and no second step, unless people sign in with your company's account and that asks for more. It runs out after 90 days unless you choose otherwise, and tokens from before version 0.1.0 never do. If one gets lost, run `unwind user renew` or remove the account.
+- With `--company`, your company only says who somebody is. Accounts and roles are still managed with `unwind user`, and somebody who leaves the company keeps an open session for up to eight hours. `unwind user remove` ends it at once.
+- People are recognised by their email address unless `--claim` names something else. If your company gives the address of someone who left to a new person, the new person gets the old account here. Remove the account when somebody leaves, or use a claim that is never given twice.
+- Microsoft's accounts for companies usually don't say that an address was checked, so Unwind refuses it. Use `--claim oid`, and give that number with `--sign-in`.
+- It follows the standard, but we have only tried it with the provider Dex.
+- Signing out ends the session here, not at your company. On a shared computer, the next person could get in again without a password.
+- Who is signed in is kept in memory. Everyone signs in again after a restart, and two copies of Unwind behind one address need the same person to reach the same copy.
+- Programs can't use the company's account. They need an access token.
 - Only the web page and its API know accounts and roles. With the database user of the server, or on the command line, anyone can undo under any name. The log then only shows that database user.
 - The name of a removed account can be given to someone else. The log then doesn't tell the two apart.
 - An account sees every tracked table, with old and new values, unless it was added with `--tables` or a `redact` rule keeps a column out of the log.

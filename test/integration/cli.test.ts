@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { findAccount } from '@unwind/core';
+import { findAccount, findCompanyAccount } from '@unwind/core';
 import type pg from 'pg';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { run } from '../../packages/cli/src/run.js';
@@ -447,7 +447,34 @@ describe('user', () => {
     expect(admin.err).toContain('An admin sees all tables');
   });
 
+  it('adds people who sign in with the company, and changes how somebody signs in', async () => {
+    const email = 'asha@example.test';
+    const added = await unwind(['user', 'add', 'Asha', '--role', 'viewer', '--sign-in', email]);
+    expect(added).toMatchObject({
+      code: 0,
+      out: `Added Asha as viewer, who signs in with the company's account ${email}\n`,
+    });
+    expect((await unwind(['user'])).out).toContain(email);
+    expect(await findCompanyAccount(pool, email)).toMatchObject({ name: 'Asha', role: 'viewer' });
+    const second = await unwind(['user', 'add', 'Ben', '--role', 'viewer', '--sign-in', email]);
+    expect(second.code).toBe(5);
+
+    // Without a token, this would leave no way in.
+    expect((await unwind(['user', 'change', 'Asha', '--sign-in', 'none'])).code).toBe(5);
+    await unwind(['user', 'renew', 'Asha']);
+    const none = await unwind(['user', 'change', 'Asha', '--sign-in', 'none']);
+    expect(none).toMatchObject({ code: 0, out: 'Asha now needs an access token to sign in\n' });
+    expect(await findCompanyAccount(pool, email)).toBeUndefined();
+    const both = ['--tables', 'orders', '--sign-in', 'asha.rao@example.test'];
+    expect((await unwind(['user', 'change', 'Asha', ...both])).out).toBe(
+      'Asha now sees only orders and signs in as asha.rao@example.test\n',
+    );
+  });
+
   it.each([
+    [['add', 'Asha', '--role', 'viewer', '--sign-in', 'none']],
+    [['add', 'Asha', '--role', 'viewer', '--sign-in', 'a@example.test', '--days', '3']],
+    [['remove', 'Asha', '--sign-in', 'none']],
     [['add']],
     [['add', 'Asha', '--role', 'viewer', '--days', 'soon']],
     [['renew']],
@@ -468,6 +495,34 @@ describe('user', () => {
   ])('explains what is wrong with: %j', async (args) => {
     expect((await unwind(['user', ...args])).code).toBe(2);
   });
+});
+
+describe('serve', () => {
+  const company = ['--company', 'https://login.example.test', '--client', 'unwind'];
+  it.each([
+    [['--company', 'https://login.example.test']],
+    [company],
+    [['--claim', 'oid']],
+    [[...company, '--address', 'unwind.example.test']],
+    [[...company, '--address', 'http://unwind.example.test']],
+    [[...company, '--address', 'https://example.test/unwind']],
+    [
+      [
+        '--company',
+        'http://login.example.test',
+        ...company.slice(2),
+        '--address',
+        'https://x.test',
+      ],
+    ],
+  ])(
+    'does not start with half of what it needs to know the company, or unprotected: %j',
+    async (args) => {
+      const { code, err } = await unwind(['serve', '--port', '0', ...args]);
+      expect(code).toBe(2);
+      expect(err).toContain('--');
+    },
+  );
 });
 
 describe('rules suggest', () => {
