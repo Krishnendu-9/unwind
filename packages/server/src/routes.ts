@@ -37,6 +37,7 @@ import { accountOf, needs } from './guard.js';
 import { TooSlowError } from './errors.js';
 import type { Metrics } from './metrics.js';
 import { CallerLeftError, type Queue } from './queue.js';
+import { applyBody, listQuery, newRule, nothing, oneId } from './schemas.js';
 
 /** Rows listed under one line of a preview. The line says how many there are. */
 const MAX_ROWS = 200;
@@ -44,60 +45,6 @@ const PAGE = 50;
 
 /** An approval names every row that was asked about, so it can be large. */
 const MAX_APPROVAL = 32 * 1024 * 1024;
-
-// Numbers in an address arrive as text.
-const id = { type: 'string', pattern: '^[1-9]\\d{0,8}$' };
-const oneId = object({ id }, ['id']);
-const name = { type: 'string', minLength: 1, maxLength: 200 };
-const names = { type: 'array', items: name, minItems: 1 };
-
-function object(properties: object, required: readonly string[] = []): object {
-  return { type: 'object', properties, required, additionalProperties: false };
-}
-
-const listQuery = object({
-  before: id,
-  limit: { type: 'string', pattern: '^([1-9]\\d?|1\\d\\d|200)$' },
-  actor: name,
-});
-
-const applyBody = object(
-  {
-    fingerprint: { type: 'string', pattern: '^[0-9a-f]{64}$' },
-    items: { type: 'array', items: { type: 'string' } },
-    answers: { type: 'object', additionalProperties: { enum: ['keep', 'restore'] } },
-  },
-  ['fingerprint', 'items'],
-);
-
-const column = { table: name, column: name };
-const newRule = {
-  // Fastify only accepts a body that fits one of these.
-  oneOf: [
-    object(
-      {
-        kind: { const: 'counter' },
-        ...column,
-        minValue: {
-          anyOf: [{ type: 'number' }, { type: 'string', pattern: '^-?\\d+(\\.\\d+)?$' }],
-        },
-      },
-      ['kind', 'table', 'column'],
-    ),
-    object({ kind: { enum: ['ignore', 'external'] }, ...column }, ['kind', 'table', 'column']),
-    object(
-      {
-        kind: { const: 'copy' },
-        ...column,
-        sourceTable: name,
-        sourceColumn: name,
-        join: { type: 'object', additionalProperties: name, minProperties: 1 },
-        via: names,
-      },
-      ['kind', 'table', 'column', 'sourceTable', 'sourceColumn'],
-    ),
-  ],
-};
 
 const mayUndo = needs('operator', 'Undoing');
 const mayManageRules = needs('admin', 'Managing rules');
@@ -269,8 +216,6 @@ export function addRoutes(
     },
   );
 
-  // Nothing has to be sent. If something is, it must not look as if it had an effect.
-  const nothing = { ...object({}), type: ['object', 'null'] };
   api.post<{ Params: { id: string } }>(
     '/rules/:id/approve',
     { onRequest: mayManageRules, schema: { params: oneId, body: nothing } },

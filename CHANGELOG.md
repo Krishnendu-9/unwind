@@ -14,9 +14,13 @@ What is new in each version of Unwind, with the newest version first.
 - People can sign in with their company's account instead of a token: `unwind serve --company <issuer>` and
   `unwind user add <name> --role <role> --sign-in <email>`. It works with any provider that speaks OpenID
   Connect.
+- The server describes its API at `/openapi.json`.
+- `/metrics` also shows the connections to the database and how many lists of actions wait. `demo/monitoring`
+  has a dashboard for Grafana and alerts for Prometheus.
 
 ### Changed
 
+- The numbers `unwind_queue_running` and `unwind_queue_waiting` have a label `queue`.
 - `unwind prune` goes in steps of about 50,000 entries and no longer reads what it keeps. If it is stopped,
   what was deleted so far stays deleted, and the rest of the log is complete.
 - `unwind seal` also covers who asked for and who confirmed a large undo.

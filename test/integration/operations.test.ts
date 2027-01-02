@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { addAccount } from '@unwind/core';
-import { createServer, type RequestEntry } from '@unwind/server';
+import type { RequestEntry } from '@unwind/server';
 import pg from 'pg';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act } from '../support/actions.js';
+import { createServer } from '../support/contract.js';
 import { createTestDatabase, type TestDatabase } from '../support/database.js';
 import { createDemoShop } from '../support/demo.js';
 
@@ -122,15 +124,79 @@ describe('metrics', () => {
     }
     expect(await read('unwind_undos_total')).toEqual([
       'unwind_undos_total{result="applied"} 1',
+      'unwind_undos_total{result="unchanged"} 0',
+      'unwind_undos_total{result="stale"} 0',
       'unwind_undos_total{result="already_undone"} 1',
+      'unwind_undos_total{result="needs_second_person"} 0',
+      'unwind_undos_total{result="failed"} 0',
     ]);
     expect(await read('unwind_wrong_tokens_total')).toEqual(['unwind_wrong_tokens_total 10']);
     expect(await read('unwind_refused_requests_total')).toEqual([
       'unwind_refused_requests_total{reason="wrong tokens"} 1',
+      'unwind_refused_requests_total{reason="requests"} 0',
+      'unwind_refused_requests_total{reason="queue"} 0',
+      'unwind_refused_requests_total{reason="sign-ins"} 0',
     ]);
-    expect(await read('unwind_queue_running')).toEqual(['unwind_queue_running 0']);
-    expect(await read('unwind_queue_waiting')).toEqual(['unwind_queue_waiting 0']);
+    expect(await read('unwind_queue_')).toEqual([
+      'unwind_queue_running{queue="previews"} 0',
+      'unwind_queue_running{queue="lists"} 0',
+      'unwind_queue_waiting{queue="previews"} 0',
+      'unwind_queue_waiting{queue="lists"} 0',
+    ]);
     expect(await read('nodejs_eventloop_lag_p99_seconds')).toHaveLength(1);
+  });
+
+  it('show when the connections to the database run out', async () => {
+    const pool = new pg.Pool({ connectionString: shop.url, max: 3 });
+    const other = await createServer(pool, { webRoot: 'packages/web' });
+    const ofPool = async (): Promise<string[]> => {
+      const headers = { authorization: `Bearer ${token}` };
+      const { body } = await other.inject({ url: '/metrics', headers });
+      return body.split('\n').filter((line) => line.startsWith('unwind_database_'));
+    };
+    try {
+      expect(await ofPool()).toEqual([
+        'unwind_database_connections{state="busy"} 0',
+        'unwind_database_connections{state="idle"} 1',
+        'unwind_database_connections_max 3',
+        'unwind_database_waiting 0',
+      ]);
+      const taken = await Promise.all([pool.connect(), pool.connect(), pool.connect()]);
+      const reading = ofPool();
+      await expect.poll(() => pool.waitingCount).toBe(1);
+      const next = [pool.connect(), pool.connect()];
+      // With this one, the server finds out whose token it is. Then the first of the two gets it.
+      taken.pop()?.release();
+      expect(await reading).toEqual([
+        'unwind_database_connections{state="busy"} 3',
+        'unwind_database_connections{state="idle"} 0',
+        'unwind_database_connections_max 3',
+        'unwind_database_waiting 1',
+      ]);
+      taken.pop()?.release();
+      for (const client of [...taken, ...(await Promise.all(next))]) {
+        client.release();
+      }
+    } finally {
+      await other.close();
+      await pool.end();
+    }
+  });
+
+  it('have everything that the dashboard and the alerts ask for', async () => {
+    const { body } = await ask('/metrics');
+    const kinds = new Map(
+      [...body.matchAll(/^# TYPE (\w+) (\w+)$/gm)].map(([, name = '', kind]) => [name, kind]),
+    );
+    for (const file of ['grafana/unwind.json', 'alerts.yaml']) {
+      const text = await readFile(`demo/monitoring/${file}`, 'utf8');
+      const asked = [...text.matchAll(/\b(?:unwind|process|nodejs)_\w+/g)].map(([name]) => name);
+      expect(asked.length, file).toBeGreaterThan(3);
+      for (const name of asked) {
+        const whole = name.replace(/_(bucket|count)$/, '');
+        expect(kinds.has(name) || kinds.get(whole) === 'histogram', `${file}: ${name}`).toBe(true);
+      }
+    }
   });
 
   it('are separate for two servers in one process', async () => {

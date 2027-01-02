@@ -926,3 +926,13 @@ Each entry says what was chosen, what else was considered, and why.
 
 **Chosen:** OpenID Connect with the library `openid-client`, and a session in a cookie. The company only says who somebody is. Roles stay in the accounts here. **Alternative:** leave it to a proxy in front that sets a header with the name.
 **Why:** a token that is handed out by hand can be lost, and nobody notices when its owner leaves. A header from a proxy is easy to set up wrongly, and then anyone can send it. Roles from the company would need a mapping that is different at every provider. The library is certified and does the cryptography, which we shouldn't write ourselves. The session ends after an hour without use and after eight hours in any case. It is in memory, because the server's database user can't write accounts, and letting it write sessions would give a stolen database password a way to make one. The cookie only counts with a header that other sites can't send, so it adds no way in from elsewhere. The tests use a small provider of our own that can lie on purpose, and a real one, Dex, in the browser.
+
+### 180. Describe the API in a file that tools read
+
+**Chosen:** the server offers `/openapi.json`. What a request may hold comes from the same objects that Fastify checks. Every answer in the server's tests is compared with it. **Alternative:** a file written by hand, or one generated from the TypeScript types.
+**Why:** a description that nobody checks is soon wrong, which is worse than none. The comparison costs nothing, because the tests ask for these answers anyway. A generator would be one more tool that has to fit our versions of Node and TypeScript. Nobody needs a token to read it, because it is the same for everyone.
+
+### 181. A dashboard with the demo
+
+**Chosen:** Prometheus and Grafana as an addition to the demo's Compose file, with one dashboard and five alerts. **Alternative:** only name the numbers in the documentation.
+**Why:** numbers are of no use until somebody looks at them, and choosing the right ones takes longer than importing a file. A test checks that the dashboard and the alerts only ask for numbers that exist. The connections to the database and the queue of the lists were missing, which are the first things to look at if Unwind is slow.

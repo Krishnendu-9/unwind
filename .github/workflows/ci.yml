@@ -79,11 +79,16 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The same command as in the README.
+      # The same command as in the README, and then with the dashboard.
       - run: docker compose up --build --wait
       - run: curl -sS --fail http://localhost:4680/ | grep 'id="root"'
       - run: curl -sS --fail http://localhost:4680/readyz
       - run: curl -sS --fail http://localhost:4681/ | grep 'GTA VI'
+      - run: docker compose -f compose.yaml -f demo/monitoring/compose.yaml up --wait
+      # Grafana asks Prometheus, and that has to have read the numbers.
+      - run: |
+          curl -sS --fail --retry 10 --retry-all-errors \
+            'http://localhost:4682/api/datasources/proxy/uid/prometheus/api/v1/query?query=up' | grep '"1"'
       - if: failure()
         run: docker compose logs
 

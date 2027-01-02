@@ -1,9 +1,10 @@
 import { readFile } from 'node:fs/promises';
 import { addAccount, apply, findUndoRequest, plan, removeAccount } from '@unwind/core';
-import { createServer, type ApplyResponse, type PreviewResponse } from '@unwind/server';
+import type { ApplyResponse, PreviewResponse } from '@unwind/server';
 import type pg from 'pg';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act, placeOrder } from '../support/actions.js';
+import { createServer } from '../support/contract.js';
 import type { TestDatabase } from '../support/database.js';
 import { withConnection } from '../support/blocking.js';
 import { connectAs, createDemoShop } from '../support/demo.js';

@@ -10,7 +10,7 @@ import {
   type PreviewView,
   type Role,
 } from '@unwind/core';
-import { createServer } from '@unwind/server';
+import { createServer } from '../support/contract.js';
 import type pg from 'pg';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act } from '../support/actions.js';

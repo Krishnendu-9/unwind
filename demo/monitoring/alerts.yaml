@@ -1,0 +1,25 @@
+groups:
+  - name: unwind
+    rules:
+      - alert: UnwindDown
+        expr: up{job="unwind"} == 0
+        for: 2m
+        annotations:
+          summary: Unwind doesn't answer, or its token for Prometheus has run out
+      - alert: UnwindFailing
+        expr: sum(rate(unwind_http_request_duration_seconds_count{status=~"5.."}[5m])) > 0.05
+        for: 5m
+        annotations:
+          summary: Requests fail. The output of unwind serve says why
+      - alert: UnwindUndoFailed
+        expr: increase(unwind_undos_total{result="failed"}[10m]) > 0
+        annotations:
+          summary: The database refused an undo. Nothing was changed
+      - alert: UnwindOutOfConnections
+        expr: min_over_time(unwind_database_waiting[2m]) > 0
+        annotations:
+          summary: Every connection to the database has been busy for two minutes
+      - alert: UnwindTokenGuessing
+        expr: increase(unwind_wrong_tokens_total[10m]) > 50
+        annotations:
+          summary: Somebody may be guessing access tokens. The output of unwind serve has the addresses

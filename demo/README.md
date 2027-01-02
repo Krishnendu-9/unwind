@@ -13,7 +13,16 @@ start it.
 | `shop.css`, `theme.js` | How the page looks, and its light and dark button                      |
 | `icon.png`             | The picture in the top bar and in the browser tab                      |
 | `live/`                | The same demo for the internet, with HTTPS and a new shop every hour   |
+| `monitoring/`          | The demo with Prometheus and Grafana, and a dashboard for Unwind       |
 | `docker-compose.yml`   | Only an empty database, for working on Unwind itself (`npm run db:up`) |
+
+To see how Unwind is doing, start the demo like this and open http://localhost:4682:
+
+```
+docker compose -f compose.yaml -f demo/monitoring/compose.yaml up --build --wait
+```
+
+For your own Grafana, import `monitoring/grafana/unwind.json`. The alerts are in `monitoring/alerts.yaml`.
 
 The demo keeps everything in memory. Stopping it and starting it again gives a new shop.
 

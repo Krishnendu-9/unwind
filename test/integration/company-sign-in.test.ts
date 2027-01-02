@@ -8,11 +8,12 @@ import {
   removeAccount,
   renewAccount,
 } from '@unwind/core';
-import { createServer, type CompanySignIn } from '@unwind/server';
+import type { CompanySignIn } from '@unwind/server';
 import type { LightMyRequestResponse } from 'fastify';
 import type pg from 'pg';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act } from '../support/actions.js';
+import { createServer } from '../support/contract.js';
 import type { TestDatabase } from '../support/database.js';
 import { createDemoShop } from '../support/demo.js';
 import { CLIENT, startIssuer, type Issuer } from '../support/issuer.js';

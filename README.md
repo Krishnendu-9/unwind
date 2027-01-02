@@ -170,7 +170,8 @@ Then open http://127.0.0.1:4680. Only your own computer can reach it. Read
 [the limits](docs/limits.md#the-web-page) before you use `--host` to let others in.
 After 10 wrong tokens within a minute, an address has to wait. If a server with HTTPS passes the
 requests on, name it with `--proxy <address>`, so that Unwind can tell the people behind it apart.
-The page uses an [HTTP API](packages/server/README.md) that your own programs can use too.
+The page uses an [HTTP API](packages/server/README.md) that your own programs can use too. It describes itself
+at `/openapi.json`, and there is a [dashboard](demo/README.md) for Grafana.
 
 ### Reporting what was refused
 

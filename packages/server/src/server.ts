@@ -8,6 +8,7 @@ import { answerError } from './errors.js';
 import { createGuard, nameOf } from './guard.js';
 import { addHealth } from './health.js';
 import { Metrics } from './metrics.js';
+import { openApi } from './openapi.js';
 import { addPage } from './page.js';
 import { BusyError, Queue } from './queue.js';
 import { addRoutes } from './routes.js';
@@ -109,7 +110,7 @@ export async function createServer(
   });
   const queue = new Queue(AT_ONCE, MAX_WAITING, MAX_WAITING_EACH);
   const lists = new Queue(LISTS_AT_ONCE, MAX_WAITING, MAX_WAITING_EACH);
-  const metrics = new Metrics(queue);
+  const metrics = new Metrics(pool, { previews: queue, lists });
   app.addHook('onRequest', async (request, reply) => {
     void reply.headers({
       'x-request-id': request.id,
@@ -140,6 +141,8 @@ export async function createServer(
   });
 
   addHealth(app, pool, onError);
+  // It is the same everywhere, so a token would protect nothing.
+  app.get('/openapi.json', () => openApi);
   const door = companySignIn && new CompanyDoor(companySignIn);
   addSignIn(app, pool, door, { onError, onWarning, metrics });
   const letIn = createGuard(pool, onWarning, metrics, door);

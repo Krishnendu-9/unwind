@@ -3,10 +3,11 @@ import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import type { ServerResponse } from 'node:http';
 import { addAccount, addRule, track, type PreviewView, type ResultView } from '@unwind/core';
-import { createServer, type ActionList } from '@unwind/server';
+import type { ActionList } from '@unwind/server';
 import pg from 'pg';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act as runSql, placeOrder } from '../support/actions.js';
+import { createServer } from '../support/contract.js';
 import { createTestDatabase, type TestDatabase } from '../support/database.js';
 import { connectAs, createDemoShop } from '../support/demo.js';
 
@@ -842,8 +843,16 @@ describe('rules', () => {
       sourceColumn: 'stock',
       via: ['product_id'],
     };
-    expect((await add(copy)).status).toBe(201);
+    const first = await call<{ id: number }>('POST', '/api/rules', copy);
+    expect(first.status).toBe(201);
     expect((await call('POST', '/api/rules/999/approve', {})).status).toBe(400);
+    // Rejected, and then somebody adds the same one again.
+    await call('POST', `/api/rules/${first.body.id}/reject`, {});
+    expect((await add(copy)).status).toBe(201);
+    expect(await call('POST', `/api/rules/${first.body.id}/approve`, {})).toMatchObject({
+      status: 409,
+      body: { error: 'There is already a rule like this.' },
+    });
   });
 });
 

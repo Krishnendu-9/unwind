@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { addAccount } from '@unwind/core';
-import { createServer } from '@unwind/server';
+import { createServer } from '../support/contract.js';
 import type pg from 'pg';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { run } from '../../packages/cli/src/run.js';

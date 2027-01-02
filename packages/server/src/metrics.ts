@@ -1,4 +1,6 @@
 import { monitorEventLoopDelay } from 'node:perf_hooks';
+import type { ApplyResult } from '@unwind/core';
+import type { Pool } from 'pg';
 import type { Queue } from './queue.js';
 
 type Labels = Readonly<Record<string, string | number>>;
@@ -25,9 +27,16 @@ export class Counter<L extends Labels> {
   readonly #help: string;
   readonly #counts = new Map<string, { labels: L; value: number }>();
 
-  constructor(name: string, help: string) {
+  /**
+   * Starts at 0 for each of these. Prometheus only sees a number go up if it was there before, so
+   * otherwise it would miss the first time.
+   */
+  constructor(name: string, help: string, from: readonly L[] = []) {
     this.#name = name;
     this.#help = help;
+    for (const labels of from) {
+      this.#counts.set(JSON.stringify(labels), { labels, value: 0 });
+    }
   }
 
   add(labels: L): void {
@@ -89,8 +98,21 @@ export class Histogram<L extends Labels> {
   }
 }
 
+const REFUSAL_REASONS = ['wrong tokens', 'requests', 'queue', 'sign-ins'] as const;
+
 /** Why a request was turned away before anything was done for it. */
-export type RefusalReason = 'wrong tokens' | 'requests' | 'queue' | 'sign-ins';
+export type RefusalReason = (typeof REFUSAL_REASONS)[number];
+
+const UNDO_RESULTS = [
+  'applied',
+  'unchanged',
+  'stale',
+  'already_undone',
+  'needs_second_person',
+  'failed',
+] as const satisfies readonly ApplyResult['status'][];
+
+const SIGN_IN_RESULTS = ['done', 'unknown', 'failed'] as const;
 
 /** What the server counts about itself, for Prometheus. No names, addresses or paths of anyone. */
 export class Metrics {
@@ -101,35 +123,53 @@ export class Metrics {
     'How long requests took, by route and status',
     [0.01, 0.05, 0.1, 0.5, 1, 5, 10, 30, 60],
   );
-  readonly undos = new Counter<{ result: string }>(
+  readonly undos = new Counter<{ result: ApplyResult['status'] }>(
     'unwind_undos_total',
     'Undos that were asked for, by what came of them',
+    UNDO_RESULTS.map((result) => ({ result })),
   );
   readonly wrongTokens = new Counter<Record<string, never>>(
     'unwind_wrong_tokens_total',
     'Access tokens that belong to nobody',
+    [{}],
   );
-  readonly signIns = new Counter<{ result: 'done' | 'unknown' | 'failed' }>(
+  readonly signIns = new Counter<{ result: (typeof SIGN_IN_RESULTS)[number] }>(
     'unwind_company_sign_ins_total',
     'People who came back from the company, by whether they have an account here',
+    SIGN_IN_RESULTS.map((result) => ({ result })),
   );
   readonly refused = new Counter<{ reason: RefusalReason }>(
     'unwind_refused_requests_total',
     'Requests that were turned away because there were too many',
+    REFUSAL_REASONS.map((reason) => ({ reason })),
   );
-  readonly #queue: Queue;
+  readonly #pool: Pool;
+  readonly #queues: Readonly<Record<string, Queue>>;
   readonly #delay = monitorEventLoopDelay({ resolution: 20 });
 
-  constructor(queue: Queue) {
-    this.#queue = queue;
+  constructor(pool: Pool, queues: Readonly<Record<string, Queue>>) {
+    this.#pool = pool;
+    this.#queues = queues;
     this.#delay.enable();
   }
 
   read(): string {
+    const gauges = (
+      name: string,
+      help: string,
+      label: string,
+      values: Readonly<Record<string, number>>,
+    ): string[] => [
+      ...describe(name, 'gauge', help),
+      ...Object.entries(values).map(([key, value]) => show(name, { [label]: key }, value)),
+    ];
     const gauge = (name: string, help: string, value: number): string[] => [
       ...describe(name, 'gauge', help),
       show(name, {}, value),
     ];
+    const ofQueues = (read: (queue: Queue) => number): Record<string, number> =>
+      Object.fromEntries(Object.entries(this.#queues).map(([name, queue]) => [name, read(queue)]));
+    const { totalCount, idleCount, waitingCount, options } = this.#pool;
     // Everything else waits while a large plan is worked out. This shows for how long.
     const delay = this.#delay.percentile(99) / 1e9;
     this.#delay.reset();
@@ -139,15 +179,31 @@ export class Metrics {
       ...this.wrongTokens.read(),
       ...this.signIns.read(),
       ...this.refused.read(),
-      ...gauge(
+      ...gauges(
         'unwind_queue_running',
-        'Previews and undos that are being worked on',
-        this.#queue.running,
+        'Requests that are being worked on. Undos are in the queue of the previews',
+        'queue',
+        ofQueues(({ running }) => running),
+      ),
+      ...gauges(
+        'unwind_queue_waiting',
+        'Requests that wait for their turn',
+        'queue',
+        ofQueues(({ waiting }) => waiting),
+      ),
+      ...gauges('unwind_database_connections', 'Open connections to the database', 'state', {
+        busy: totalCount - idleCount,
+        idle: idleCount,
+      }),
+      ...gauge(
+        'unwind_database_connections_max',
+        'Connections that the server may open',
+        options.max,
       ),
       ...gauge(
-        'unwind_queue_waiting',
-        'Previews and undos that wait for their turn',
-        this.#queue.waiting,
+        'unwind_database_waiting',
+        'How many wait for a connection, which should be 0 almost always',
+        waitingCount,
       ),
       ...gauge(
         'nodejs_eventloop_lag_p99_seconds',

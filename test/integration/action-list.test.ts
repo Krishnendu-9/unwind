@@ -1,5 +1,5 @@
 import { addAccount, listActions } from '@unwind/core';
-import { createServer } from '@unwind/server';
+import { createServer } from '../support/contract.js';
 import pg from 'pg';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { act } from '../support/actions.js';

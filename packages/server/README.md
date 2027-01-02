@@ -25,6 +25,7 @@ exist with `unwind serve --company`:
 | ---------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `GET /healthz`         | 200 if the process works. Needs no token                                                                   |
 | `GET /readyz`          | 200 if the database can be used and is up to date, and otherwise 503. Needs no token                       |
+| `GET /openapi.json`    | This API for other tools, as OpenAPI 3.1. Needs no token                                                   |
 | `GET /metrics`         | Numbers for Prometheus. Needs the token of any account, such as `unwind user add prometheus --role viewer` |
 | `GET /sign-in/options` | Whether people can sign in with the company's account, and whether this browser has. Needs no token        |
 | `GET /sign-in/start`   | Sends the browser to the company                                                                           |
@@ -79,5 +80,9 @@ the command line.
 
 An action has an `actor` and a `dbUser`, which is the database user that was connected. The `actor` of
 an undo from this server is the name of the account. Otherwise it is what the app or the command line said. `redact` rules can only be added with the command line, by a member of `unwind_owner`.
+
+`/metrics` shows how many requests there were and how long they took, what came of undos, who was turned away,
+how many wait, and how many connections to the database are busy. [demo/monitoring](../../demo/monitoring) has
+a dashboard for Grafana and alerts for Prometheus.
 
 The types are in [src/api.ts](src/api.ts).
