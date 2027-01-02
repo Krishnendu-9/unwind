@@ -941,3 +941,8 @@ Each entry says what was chosen, what else was considered, and why.
 
 **Chosen:** Schemathesis and ZAP attack a real server with a real database, signed in as an admin, for every pull request and after every change. Both are pinned. Anything they report fails the run, also a hint, unless it is on a list with the reason. **Alternative:** only our own attacks.
 **Why:** whoever writes the code tests what they thought of. Schemathesis invents requests from the description of the API and checks the answers against it. ZAP tries what is known to work on other servers. The limit on requests is raised for them, because otherwise they would mostly be turned away and find nothing. Afterwards, the server must not have reported a fault, and the log must still match its seals. Their first runs found no way in. They led to four more headers and to a clear message for a table named like a number.
+
+### 183. Force fixed versions of two packages that Testcontainers brings
+
+**Chosen:** `overrides` in `package.json` for `glob` and `uuid`. They can go once Testcontainers is updated. **Alternative:** Testcontainers 12, or closing the warnings on GitHub.
+**Why:** Testcontainers 12 needs Node 22, and Unwind supports Node 20. Only the tests use these two packages, and never the parts with the mistakes. But a list of warnings that everyone has learned to ignore also hides the one that matters. The fixed versions still run on Node 20.
