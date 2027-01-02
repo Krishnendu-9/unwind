@@ -4,8 +4,16 @@ What is new in each version of Unwind, with the newest version first.
 
 ## Unreleased
 
+### Changed
+
+- `unwind seal` also covers who asked for and who confirmed a large undo.
+- `unwind forget` withdraws undos that still wait for a second person, because they can name the row.
+- This version changes the database. Run `unwind init` and restart `unwind serve` together.
+
 ### Fixed
 
+- If a confirmed undo fails, for example because a row is locked, it can be confirmed again. Before, the
+  first person had to ask again.
 - The server no longer installs a version of `glob` with known problems. It never used the code in question.
 
 ## 0.1.0 (2026-12-30)

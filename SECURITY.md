@@ -83,6 +83,7 @@ Nothing can stop these. `unwind verify` shows them, if the log was sealed before
 | -------------------------------------------- | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | change, delete or add log entries afterwards | Each seal covers a hash of every entry                   | [is noticed: %s](test/integration/seal.test.ts)                                                                             |
 | seal the changed log again                   | The seal no longer fits the line that was kept elsewhere | [is noticed even after making new seals for everything, but only with a line kept elsewhere](test/integration/seal.test.ts) |
+| change who asked for or confirmed an undo    | It is sealed with the undo                               | [cannot be changed without being noticed: %s](test/integration/seal.test.ts)                                                |
 | pass it off as a `forget` or `prune`         | Every removal is listed, and the numbers have to fit     | [cannot be used to hide a number that is wrong](test/integration/seal.test.ts)                                              |
 | find out what `forget` erased from its hash  | The random part of the hash is erased too                | [leaves nothing to find out what it was](test/integration/seal.test.ts)                                                     |
 

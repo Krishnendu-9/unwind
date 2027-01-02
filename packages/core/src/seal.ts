@@ -205,7 +205,7 @@ async function checkSeals(tx: PoolClient, problems: string[]): Promise<SealRow[]
 
 /** Whether every sealed entry still says the same. */
 async function checkEntries(tx: PoolClient, problems: string[]): Promise<void> {
-  for (const source of ['action', 'change', 'undo', 'event', 'removal']) {
+  for (const source of Object.keys(NAMES)) {
     const entries = readInParts<{
       id: string;
       digest: Buffer;
@@ -248,6 +248,7 @@ const NAMES: Partial<Record<string, string>> = {
   undo: 'Undo',
   event: 'Event',
   removal: 'Removal',
+  confirmation: 'Confirmation',
 };
 
 function describeChange(text: string): string {
@@ -288,6 +289,15 @@ async function findAdditions(tx: PoolClient, problems: string[]): Promise<void> 
      where not exists (
        select from unwind.sealed_entry s
        where s.source = 'undo' and s.entry_id = r.id and s.seal_id <= a.seal_id)
+     union all
+     -- So is its confirmation by a second person.
+     select format('Confirmation %s was added after its undo %s was sealed.', q.id, q.undo_run_id)
+     from unwind.undo_request q
+     join unwind.sealed_entry u
+       on u.source = 'undo' and u.entry_id = q.undo_run_id and u.salt is not null
+     where not exists (
+       select from unwind.sealed_entry s
+       where s.source = 'confirmation' and s.entry_id = q.id and s.seal_id <= u.seal_id)
      union all
      select format('Action %s does not agree with the undos in the log about what it undid.', a.id)
      from unwind.action a

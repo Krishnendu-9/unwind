@@ -10,6 +10,7 @@ import type { Answer, AskItem, Plan, WriteItem } from './planner/plan-types.js';
 import { findLateCopies, writesToApply, type LateCopy } from './planner/plan.js';
 import { cellKey, rowKey, type Snapshot } from './planner/snapshot.js';
 import type { JsonText } from './planner/values.js';
+import { findUndoRequest, type UndoRequest } from './second-person.js';
 import { inTransaction } from './transaction.js';
 import { carryOut, UnexpectedResultError, verify } from './write.js';
 
@@ -27,8 +28,13 @@ export interface ApplyOptions extends Pick<ReadLimits, 'maxRows'> {
   lockTimeoutMs?: number;
   /** How long any one statement may take. */
   statementTimeoutMs?: number;
-  /** An undo that writes to more rows than this isn't carried out. */
+  /** An undo that writes to more rows than this isn't carried out, unless it confirms a request. */
   maxRowsWritten?: number;
+  /**
+   * What somebody else asked for, and `actor` confirms by this undo. It is only used up if the undo
+   * succeeds. If it no longer counts, `maxRowsWritten` does.
+   */
+  confirms?: UndoRequest;
 }
 
 export type ApplyResult =
@@ -36,6 +42,8 @@ export type ApplyResult =
       status: 'applied';
       undoActionId: number;
       runId: number;
+      /** Who asked for it, if it needed a second person. */
+      askedBy: string | null;
       plan: Plan;
       written: WriteItem[];
       /** Questions that were answered with `keep`, or not answered. */
@@ -158,7 +166,11 @@ async function attempt(
   }
   // Each value is a write of its own, and a row can have several.
   const rowsWritten = new Set(writes.map(({ table, pk }) => rowKey(table, pk))).size;
-  if (rowsWritten > maxRowsWritten) {
+  const { confirms } = options;
+  // Looked up again, because it may have been replaced or used since the caller read it.
+  const request =
+    confirms && (await findUndoRequest(tx, actionId))?.id === confirms.id ? confirms : undefined;
+  if (!request && rowsWritten > maxRowsWritten) {
     return { status: 'needs_second_person', rows: rowsWritten, plan: current };
   }
   // Reading ran none of it, but writing would.
@@ -186,14 +198,21 @@ async function attempt(
 
   await patience.beforeWriting();
   const { rows } = await tx.query<{ run_id: string; undo_action_id: string }>(
-    'select run_id, undo_action_id from unwind.finish_undo($1, $2, $3, $4)',
-    [actionId, JSON.stringify(current), JSON.stringify(answers), actor ?? null],
+    'select run_id, undo_action_id from unwind.finish_undo($1, $2, $3, $4, $5)',
+    [
+      actionId,
+      JSON.stringify(current),
+      JSON.stringify(answers),
+      actor ?? null,
+      request?.id ?? null,
+    ],
   );
   const undoActionId = Number(rows[0]?.undo_action_id);
   return {
     status: 'applied',
     undoActionId,
     runId: Number(rows[0]?.run_id),
+    askedBy: request?.requestedBy ?? null,
     plan: current,
     written: writes,
     kept: current.items.filter(

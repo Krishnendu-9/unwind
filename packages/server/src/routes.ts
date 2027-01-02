@@ -2,7 +2,6 @@ import {
   addRule,
   apply,
   approveRule,
-  confirmUndoRequest,
   describeAction,
   describePlan,
   describeResult,
@@ -205,14 +204,14 @@ export function addRoutes(
           asked !== undefined &&
           asked.requestedBy !== actor &&
           asked.approved.fingerprint === fingerprint &&
-          sameAnswers(asked.answers, answers, items) &&
-          (await confirmUndoRequest(pool, asked, actor));
+          sameAnswers(asked.answers, answers, items);
         // What is carried out is what the first person approved. The second one saw the same.
         const result = await apply(pool, actionId, confirms ? asked.approved : approved, {
           answers,
           actor,
           maxRows,
-          ...(confirms ? {} : { maxRowsWritten: secondPersonOver }),
+          maxRowsWritten: secondPersonOver,
+          ...(confirms && { confirms: asked }),
         });
         if (result.status === 'needs_second_person') {
           await requestUndo(pool, actionId, approved, { answers, by: actor });
@@ -226,15 +225,13 @@ export function addRoutes(
         }
         const view = describeResult(result);
         return {
-          result: confirms
-            ? {
-                ...view,
-                info: [
-                  ...view.info,
-                  `Asked for by ${asked.requestedBy}, and confirmed by ${actor}`,
-                ],
-              }
-            : view,
+          result:
+            result.status === 'applied' && result.askedBy !== null
+              ? {
+                  ...view,
+                  info: [...view.info, `Asked for by ${result.askedBy}, and confirmed by ${actor}`],
+                }
+              : view,
           ...(result.status === 'stale'
             ? { preview: { ...(await describe(pool, result.plan)), request: null } }
             : {}),

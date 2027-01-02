@@ -10,7 +10,7 @@ older file can therefore hold an older version of a function. This is where the 
 | Function               | Current version                                             |
 | ---------------------- | ----------------------------------------------------------- |
 | `add_rule`             | [008_rule_approval.sql](migrations/008_rule_approval.sql)   |
-| `add_seal`             | [016_seals.sql](migrations/016_seals.sql)                   |
+| `add_seal`             | [019_confirmations.sql](migrations/019_confirmations.sql)   |
 | `begin_migration`      | [003_tracking.sql](migrations/003_tracking.sql)             |
 | `begin_removal`        | [016_seals.sql](migrations/016_seals.sql)                   |
 | `capture`              | [012_foreign_code.sql](migrations/012_foreign_code.sql)     |
@@ -18,7 +18,6 @@ older file can therefore hold an older version of a function. This is where the 
 | `cells`                | [005_rules.sql](migrations/005_rules.sql)                   |
 | `check_rule`           | [015_postgres_18.sql](migrations/015_postgres_18.sql)       |
 | `check_rule_columns`   | [010_unrecorded.sql](migrations/010_unrecorded.sql)         |
-| `confirm_undo_request` | [017_account_safety.sql](migrations/017_account_safety.sql) |
 | `current_action`       | [002_capture.sql](migrations/002_capture.sql)               |
 | `current_cells`        | [010_unrecorded.sql](migrations/010_unrecorded.sql)         |
 | `decide_rule`          | [008_rule_approval.sql](migrations/008_rule_approval.sql)   |
@@ -30,10 +29,10 @@ older file can therefore hold an older version of a function. This is where the 
 | `exact_time`           | [016_seals.sql](migrations/016_seals.sql)                   |
 | `find_account`         | [017_account_safety.sql](migrations/017_account_safety.sql) |
 | `find_undo_request`    | [017_account_safety.sql](migrations/017_account_safety.sql) |
-| `finish_undo`          | [011_confirm_undo.sql](migrations/011_confirm_undo.sql)     |
+| `finish_undo`          | [019_confirmations.sql](migrations/019_confirmations.sql)   |
 | `foreign_code`         | [012_foreign_code.sql](migrations/012_foreign_code.sql)     |
 | `foreign_code_now`     | [012_foreign_code.sql](migrations/012_foreign_code.sql)     |
-| `forget`               | [016_seals.sql](migrations/016_seals.sql)                   |
+| `forget`               | [019_confirmations.sql](migrations/019_confirmations.sql)   |
 | `forget_entries`       | [018_plain_forget.sql](migrations/018_plain_forget.sql)     |
 | `gains_nothing`        | [012_foreign_code.sql](migrations/012_foreign_code.sql)     |
 | `guard_redact_rule`    | [010_unrecorded.sql](migrations/010_unrecorded.sql)         |

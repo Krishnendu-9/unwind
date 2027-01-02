@@ -1,12 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import {
+  addAccount,
   addRule,
   apply,
+  findUndoRequest,
   forget,
   plan,
   prune,
   readSealLines,
   renderSealReport,
+  requestUndo,
   scrub,
   sealLine,
   sealLog,
@@ -230,6 +233,97 @@ describe('someone with full rights who changes the log', () => {
     expect(wrong(await verifyLog(pool, { kept: readSealLines(line) }))).toMatch(
       /^Seal 1 is missing/,
     );
+  });
+});
+
+describe('the confirmation of a large undo', () => {
+  /** Asha asks for it and ben confirms, and everything is sealed. Returns the undone action. */
+  async function confirmed(): Promise<number> {
+    for (const name of ['asha', 'ben', 'cleo']) {
+      await addAccount(pool, { name, role: 'operator' });
+    }
+    const mistake = await act('update products set price = 99', 'Wrong price');
+    const approved = await plan(pool, mistake);
+    await requestUndo(pool, mistake, approved, { answers: {}, by: 'asha' });
+    const confirms = await findUndoRequest(pool, mistake);
+    const done = await apply(pool, mistake, approved, {
+      actor: 'ben',
+      maxRowsWritten: 1,
+      ...(confirms && { confirms }),
+    });
+    expect(done).toMatchObject({ status: 'applied', askedBy: 'asha' });
+    await sealLog(pool);
+    return mistake;
+  }
+
+  it.each([
+    [
+      'who asked',
+      "update unwind.undo_request set requested_by = 'cleo'",
+      /^Confirmation 1 is not what was sealed/,
+    ],
+    ['who confirmed', "update unwind.undo_request set confirmed_by = 'cleo'", 'Confirmation 1'],
+    [
+      'that there was one',
+      'update unwind.undo_request set undo_run_id = null',
+      /^Confirmation 1 was deleted/,
+    ],
+    ['all of it', 'delete from unwind.undo_request', /^Confirmation 1 was deleted/],
+  ])('cannot be changed without being noticed: %s', async (_what, sql, found) => {
+    await confirmed();
+    expect(wrong(await verifyLog(pool))).toBe('');
+    await pool.query(sql);
+    expect(wrong(await verifyLog(pool))).toMatch(found);
+    await act('update products set stock = 3');
+    await sealLog(pool);
+    expect(wrong(await verifyLog(pool))).toMatch(found);
+  });
+
+  it('cannot be added to an undo that one person did alone', async () => {
+    const id = await act('update products set price = 99', 'Wrong price');
+    expect((await apply(pool, id, await plan(pool, id), { actor: 'ben' })).status).toBe('applied');
+    await sealLog(pool);
+    await pool.query(
+      `insert into unwind.undo_request
+         (action_id, fingerprint, requested_by, confirmed_by, confirmed_at, undo_run_id)
+       select target_action_id, 'f', 'asha', 'ben', now(), id from unwind.undo_run`,
+    );
+    const found = /^Confirmation 1 was added after its undo \d+ was sealed/;
+    expect(wrong(await verifyLog(pool))).toMatch(found);
+    await sealLog(pool);
+    expect(wrong(await verifyLog(pool))).toMatch(found);
+  });
+
+  it('goes with the undo when that is pruned', async () => {
+    await confirmed();
+    await pool.query(`
+      update unwind.action set created_at = now() - interval '2 days';
+      update unwind.change set created_at = now() - interval '2 days';
+      delete from unwind.sealed_entry; delete from unwind.seal`);
+    await sealLog(pool);
+    await prune(pool, '1 day');
+    expect(await count('unwind.undo_request')).toBe(0);
+    const report = await verifyLog(pool);
+    expect(wrong(report)).toBe('');
+    expect(report.removals).toMatchObject([{ kind: 'prune' }]);
+  });
+
+  it('holds no row that was erased, and neither does a request that waits', async () => {
+    const mistake = await confirmed();
+    const another = await act("update customers set email = 'x@example.test' where id = 1");
+    const { fingerprint } = await plan(pool, another);
+    await requestUndo(
+      pool,
+      another,
+      { fingerprint, items: [{ id: 'ask public.customers {"id": 1}' }] },
+      { answers: {}, by: 'asha' },
+    );
+    await forget(pool, 'customers', '1');
+    const { rows } = await pool.query(
+      'select action_id::int, items, answers from unwind.undo_request',
+    );
+    expect(rows).toEqual([{ action_id: mistake, items: null, answers: null }]);
+    expect(wrong(await verifyLog(pool))).toBe('');
   });
 });
 

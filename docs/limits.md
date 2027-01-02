@@ -125,7 +125,8 @@ What Unwind cannot see or does not support. This list grows as each part is buil
 - Without the lines that `unwind seal` gave you, someone with full rights can change the log and make all seals again. A file on the database's own server doesn't help against its administrator.
 - Someone who controls the server can answer `unwind verify` with the old data and everyone else with new data.
 - `unwind verify` lists what `prune`, `forget` and `scrub` removed. It can't tell whether they should have been used.
-- Rules, accounts, approved code and reports of refusals aren't sealed. Actions, their changes, undos, schema changes and removals are.
+- Rules, accounts, approved code and reports of refusals aren't sealed. Actions, their changes, undos, who asked for and confirmed them, schema changes and removals are.
+- Confirmations from before the update that seals them stay unsealed. Nor does a seal show that an undo should have had a second person. It only shows the ones that had.
 - A seal says nothing about whether an entry was true when it was written.
 - Sealing takes space, about a third of the log in our test with small rows. `prune` gives it back.
 
@@ -133,6 +134,7 @@ What Unwind cannot see or does not support. This list grows as each part is buil
 
 - An action that was deleted with `prune` can't be undone. Nor can anything that `forget` erased.
 - `prune` can't see transactions that are still open. If one stays open longer than the age you give, a later change to the same row as a mistake could already be gone when it commits. Choose an age well above your longest transaction. Less than an hour isn't allowed.
+- `forget` also withdraws every undo that still waits for a second person, because these requests name rows. Whoever asked has to ask again.
 - `forget` works on one row. It names other tables whose logged rows belong to it, but doesn't erase those.
 - `forget` can't clean descriptions of actions or the names of the people who did them, so don't put personal data in descriptions.
 - If the row still exists, its data is recorded again when it changes or is deleted. Delete it first, then use `forget`.

@@ -187,7 +187,6 @@ describe('someone who looks for a right that was given by accident', () => {
         "unwind_operator: execute cells",
         "unwind_operator: execute check_rule",
         "unwind_operator: execute check_rule_columns",
-        "unwind_operator: execute confirm_undo_request",
         "unwind_operator: execute current_action",
         "unwind_operator: execute current_cells",
         "unwind_operator: execute decide_rule",

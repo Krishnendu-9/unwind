@@ -871,3 +871,13 @@ Each entry says what was chosen, what else was considered, and why.
 
 **Chosen:** about ten lines that use `@fastify/send`, the package underneath it. **Alternative:** tell npm to use a newer `glob` than `@fastify/static` asks for.
 **Why:** `npm audit` reported two problems in `glob`. Our server never ran that code, but a check that is always red is soon ignored. The newer version installed, but npm called it invalid afterwards, so the next update could have brought the old one back. The page is three files and needs no searching of folders.
+
+### 169. Confirm an undo and carry it out in one step
+
+**Chosen:** `finish_undo` also writes down who confirmed the undo, in the same transaction. There is no longer a function that only confirms. **Alternative:** keep it, and take the confirmation back if the undo fails.
+**Why:** the request used to be marked as confirmed before the undo ran. If a row was locked just then, nothing was undone, but the request was gone and the result even said who had confirmed it. Taking it back would fail in exactly the cases that matter, such as a lost connection. Now there is no confirmation without an undo.
+
+### 170. Seal who confirmed
+
+**Chosen:** the confirmation is an entry of its own in the sealed log, with the undo that it belongs to. **Alternative:** add the names to the entry of the undo.
+**Why:** a second person is there to make one person honest, so the record of it must not be easier to change than the rest. Adding it to the undo's entry would change its text, and every older seal would look broken. Confirmations from before this have no undo to point at and stay unsealed. `forget` withdraws all requests that still wait. Looking for the ones that name the row would be more code for something that takes a minute to ask for again.

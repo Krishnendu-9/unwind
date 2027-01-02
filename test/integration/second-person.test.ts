@@ -1,10 +1,11 @@
 import { readFile } from 'node:fs/promises';
-import { addAccount, removeAccount } from '@unwind/core';
+import { addAccount, apply, findUndoRequest, plan, removeAccount } from '@unwind/core';
 import { createServer, type ApplyResponse, type PreviewResponse } from '@unwind/server';
 import type pg from 'pg';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act, placeOrder } from '../support/actions.js';
 import type { TestDatabase } from '../support/database.js';
+import { withConnection } from '../support/blocking.js';
 import { connectAs, createDemoShop } from '../support/demo.js';
 
 /** Large undos need two people, if the server was started that way. */
@@ -208,6 +209,30 @@ describe('a large undo', () => {
     expect(await prices()).toEqual(WRONG);
   });
 
+  it('still waits to be confirmed if it could not be carried out', async () => {
+    const id = await wrongPrice();
+    await undo('asha', id, await preview('asha', id));
+    const view = await preview('ben', id);
+    await withConnection(pool, async (customer) => {
+      await customer.query('begin; update products set stock = stock - 1 where id = 3');
+      const failed = await undo('ben', id, view);
+      expect(failed.status).toBe(409);
+      expect(failed.body.result).toMatchObject({ status: 'failed' });
+      // Nothing was confirmed, so nothing may say that it was.
+      expect(failed.body.result.info.join()).not.toContain('confirmed by');
+    });
+    const { rows } = await pool.query('select confirmed_by from unwind.undo_request');
+    expect(rows).toEqual([{ confirmed_by: null }]);
+
+    // Asha doesn't have to ask again.
+    const again = await preview('ben', id);
+    expect(again.request).toMatchObject({ by: 'asha' });
+    const done = await undo('ben', id, again);
+    expect(done.status).toBe(200);
+    expect(done.body.result.info).toContain('Asked for by asha, and confirmed by ben');
+    expect(await prices()).toEqual(RIGHT);
+  });
+
   it('can only be carried out once if two people confirm at the same moment', async () => {
     tokens.cleo = await addAccount(pool, { name: 'cleo', role: 'admin' });
     const id = await wrongPrice();
@@ -235,17 +260,18 @@ describe('a large undo', () => {
     ] as const) {
       await expect(limited.query(sql, [id])).rejects.toThrow(message);
     }
-    const { rows } = await limited.query<{ id: string }>(
-      'select id from unwind.find_undo_request($1)',
-      [id],
-    );
-    for (const name of ['vera', 'asha', 'ASHA', 'nobody']) {
-      const reply = await limited.query<{ ok: boolean }>(
-        'select unwind.confirm_undo_request($1, $2) as ok',
-        [rows[0]?.id, name],
-      );
-      expect(reply.rows, name).toEqual([{ ok: false }]);
+    const confirms = await findUndoRequest(limited, id);
+    for (const actor of ['vera', 'asha', 'ASHA', 'nobody', undefined]) {
+      const result = await apply(limited, id, await plan(limited, id), {
+        maxRowsWritten: 3,
+        ...(confirms && { confirms }),
+        ...(actor !== undefined && { actor }),
+      });
+      expect(result, actor).toMatchObject({ status: 'failed' });
+      expect(result, actor).toHaveProperty('reason', expect.stringContaining("can't confirm it"));
+      expect(await findUndoRequest(limited, id), actor).toEqual(confirms);
     }
+    expect(await prices()).toEqual(WRONG);
   });
 });
 

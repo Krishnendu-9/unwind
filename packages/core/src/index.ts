@@ -45,12 +45,7 @@ export {
   type ChangedRow,
 } from './log.js';
 export { plan, planApproved } from './plan-action.js';
-export {
-  confirmUndoRequest,
-  findUndoRequest,
-  requestUndo,
-  type UndoRequest,
-} from './second-person.js';
+export { findUndoRequest, requestUndo, type UndoRequest } from './second-person.js';
 export type { Approved } from './planner/approval.js';
 export { InvalidAnswersError } from './planner/conflicts.js';
 export {

@@ -1,4 +1,4 @@
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import type { Answers } from './apply.js';
 import type { Approved } from './planner/approval.js';
 
@@ -15,10 +15,10 @@ export interface UndoRequest {
 
 /** The request that waits for this action, if there is one that still counts. */
 export async function findUndoRequest(
-  pool: Pool,
+  db: Pool | PoolClient,
   actionId: number,
 ): Promise<UndoRequest | undefined> {
-  const { rows } = await pool.query<{
+  const { rows } = await db.query<{
     id: number;
     fingerprint: string;
     items: string[];
@@ -53,20 +53,4 @@ export async function requestUndo(
     JSON.stringify(answers),
     by,
   ]);
-}
-
-/**
- * Uses a request up. Returns false if somebody else was faster, or if this isn't a second person who
- * may undo.
- */
-export async function confirmUndoRequest(
-  pool: Pool,
-  request: UndoRequest,
-  by: string,
-): Promise<boolean> {
-  const { rows } = await pool.query<{ confirmed: boolean }>(
-    'select unwind.confirm_undo_request($1, $2) as confirmed',
-    [request.id, by],
-  );
-  return rows[0]?.confirmed ?? false;
 }
