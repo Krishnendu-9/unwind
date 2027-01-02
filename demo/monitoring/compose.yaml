@@ -5,7 +5,7 @@
 services:
   prometheus:
     # Version 3.9.1.
-    image: prom/prometheus@sha256:1f0f50f06acaceb0f5670d2c8a658a599affe7b0d8e78b898c1035653849a702
+    image: prom/prometheus@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
     volumes:
       - ./demo/monitoring/prometheus.yaml:/etc/prometheus/prometheus.yml:ro
       - ./demo/monitoring/alerts.yaml:/etc/prometheus/alerts.yaml:ro
@@ -20,7 +20,7 @@ services:
 
   grafana:
     # Version 12.3.2.
-    image: grafana/grafana@sha256:ba93c9d192e58b23e064c7f501d453426ccf4a85065bf25b705ab1e98602bfb1
+    image: grafana/grafana@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7
     environment:
       GF_AUTH_ANONYMOUS_ENABLED: 'true'
       GF_AUTH_DISABLE_LOGIN_FORM: 'true'
