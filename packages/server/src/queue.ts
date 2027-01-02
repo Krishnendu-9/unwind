@@ -3,7 +3,7 @@ export class BusyError extends Error {
   readonly statusCode = 429;
 
   constructor() {
-    super('Unwind is busy with other previews and undos. Try again in a few seconds.');
+    super('Unwind is busy with other requests. Try again in a few seconds.');
     this.name = 'BusyError';
   }
 }

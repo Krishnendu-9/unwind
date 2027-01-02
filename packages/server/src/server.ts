@@ -23,7 +23,14 @@ const MAX_WAITING = 20;
 /** Of these, for one account. The page only ever asks for one at a time. */
 const MAX_WAITING_EACH = 5;
 
-/** How long a preview may take. One of 30,000 rows took 3 seconds. See docs/results.md. */
+/**
+ * Lists of actions at the same time. One counts the rows of up to 200 actions, which can take long
+ * too. Apart from the previews, so that people can still look around while those wait. Together they
+ * leave half of the pool's ten connections to everything else.
+ */
+const LISTS_AT_ONCE = 3;
+
+/** How long a preview or a list may take. One of 30,000 rows took 3 seconds. See docs/results.md. */
 const PREVIEW_SECONDS = 30;
 
 /** Enough for everything but an approval. */
@@ -97,6 +104,7 @@ export async function createServer(
     ajv: { customOptions: { coerceTypes: false, removeAdditional: false } },
   });
   const queue = new Queue(AT_ONCE, MAX_WAITING, MAX_WAITING_EACH);
+  const lists = new Queue(LISTS_AT_ONCE, MAX_WAITING, MAX_WAITING_EACH);
   const metrics = new Metrics(queue);
   app.addHook('onRequest', async (request, reply) => {
     void reply.headers({
@@ -139,7 +147,7 @@ export async function createServer(
         void reply.header('cache-control', 'no-store');
         return letIn(request, reply);
       });
-      addRoutes(api, pool, { maxRows, previewSeconds, secondPersonOver, queue, metrics });
+      addRoutes(api, pool, { maxRows, previewSeconds, secondPersonOver, queue, lists, metrics });
       // Without this, the page's files would be searched, and nobody would be asked for the token.
       api.all('/*', (_request, reply) =>
         reply.code(404).send({ error: 'There is nothing at this address.' }),

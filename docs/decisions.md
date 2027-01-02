@@ -886,3 +886,13 @@ Each entry says what was chosen, what else was considered, and why.
 
 **Chosen:** if looking for late copies fails after the undo was saved, the result is still "undone", and says that this one thing isn't known. **Alternative:** try again until it works.
 **Why:** a migration that waited behind the undo gets the table as soon as the undo ends, and then the check runs into its time limit. The command line ended with an error, although everything had been put back. Whoever reads that tries again, or repairs the data by hand. The preview of an undone action makes the same check, so nothing is lost.
+
+### 172. A queue for lists of actions
+
+**Chosen:** lists wait in a second queue, three at a time and one for each account. They stop when the caller leaves or after 30 seconds, like previews. **Alternative:** put them in the queue for previews, or count the rows when an action is recorded.
+**Why:** each list counts the changed rows of up to 200 actions, so one page can be as much work as a large preview. Nothing limited how many ran at once, and ten of them took every connection, so nobody could even sign in. In the same queue, two slow previews would stop everyone from looking around. Counting while recording would slow down the app for a number that only a list needs.
+
+### 173. An index for who did it
+
+**Chosen:** an index on the actor and the action's number, for actions that have one. **Alternative:** none, as before.
+**Why:** the list for one person read all actions, 20,002 in our test for a single match. The index adds one small entry for each action, not for each changed row. The benchmark shows what it costs.

@@ -110,6 +110,7 @@ What Unwind cannot see or does not support. This list grows as each part is buil
 - The counts are kept in memory, so they start again when Unwind does. Two copies of Unwind count separately.
 - It handles two previews or undos at a time, only one of them for the same account, and up to 20 more wait. While it works on a large one, everything else can pause for a second or two.
 - It stops a preview after 30 seconds, or when the person who asked for it leaves. An undo is always finished, and can take longer.
+- It handles three lists of actions at a time, apart from previews and with the same rules for waiting.
 - Two people with large undos can still keep everyone else waiting until these are done.
 - It refuses actions that involve more than 50,000 changed rows, later changes or copies. The command line has no such limit, but needs enough memory: about 300 MB for 50,000 small rows, and more for wide ones.
 - One answer counts for all rows of a question. To answer for single rows, use `unwind plan --save`.

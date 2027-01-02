@@ -107,6 +107,8 @@ export interface RouteOptions {
   secondPersonOver: number;
   /** For everything that reads all rows of an action. */
   queue: Queue;
+  /** For lists of actions. */
+  lists: Queue;
   metrics: Metrics;
 }
 
@@ -114,13 +116,13 @@ export interface RouteOptions {
 export function addRoutes(
   api: FastifyInstance,
   pool: Pool,
-  { maxRows, previewSeconds, secondPersonOver, queue, metrics }: RouteOptions,
+  { maxRows, previewSeconds, secondPersonOver, queue, lists, metrics }: RouteOptions,
 ): void {
   // The database's own limit, in case it can't be told to stop. A little longer, because the server
   // has a better explanation.
   const statementTimeoutMs = (previewSeconds + 1) * 1000;
-  /** For everything that reads all rows of an action. The rest never waits for it. */
   const inTurn = <T>(
+    turns: Queue,
     request: FastifyRequest,
     reply: FastifyReply,
     work: (signal: AbortSignal) => Promise<T>,
@@ -130,15 +132,16 @@ export function addRoutes(
     reply.raw.once('close', () => {
       left.abort(new CallerLeftError());
     });
-    return queue.run(accountOf(request).name, left.signal, () => work(left.signal));
+    return turns.run(accountOf(request).name, left.signal, () => work(left.signal));
   };
   /** For what only reads. It is stopped if it takes too long, or if nobody waits for it any more. */
   const readInTurn = <T>(
+    turns: Queue,
     request: FastifyRequest,
     reply: FastifyReply,
     read: (limits: ReadLimits) => Promise<T>,
   ): Promise<T> =>
-    inTurn(request, reply, async (left) => {
+    inTurn(turns, request, reply, async (left) => {
       // Starts now, because waiting for a turn doesn't keep anybody else waiting.
       const tooSlow = new AbortController();
       const timer = setTimeout(() => {
@@ -160,7 +163,8 @@ export function addRoutes(
   api.get<{ Querystring: { before?: string; limit?: string; actor?: string } }>(
     '/actions',
     { schema: { querystring: listQuery } },
-    async ({ query }): Promise<ActionList> => {
+    async (request, reply): Promise<ActionList> => {
+      const { query } = request;
       const limit = Number(query.limit ?? PAGE);
       const filter = {
         // One more, to know whether there are others.
@@ -168,7 +172,9 @@ export function addRoutes(
         ...(query.before === undefined ? {} : { before: Number(query.before) }),
         ...(query.actor === undefined ? {} : { actor: query.actor }),
       };
-      const found = await listActions(pool, filter, { statementTimeoutMs });
+      const found = await readInTurn(lists, request, reply, (limits) =>
+        listActions(pool, filter, limits),
+      );
       return { actions: found.slice(0, limit).map(toLine), more: found.length > limit };
     },
   );
@@ -177,14 +183,16 @@ export function addRoutes(
     '/actions/:id',
     { schema: { params: oneId } },
     async (request, reply) =>
-      readInTurn(request, reply, (limits) => getAction(pool, Number(request.params.id), limits)),
+      readInTurn(queue, request, reply, (limits) =>
+        getAction(pool, Number(request.params.id), limits),
+      ),
   );
 
   api.post<{ Params: { id: string } }>(
     '/actions/:id/plan',
     { schema: { params: oneId } },
     async (request, reply) =>
-      readInTurn(request, reply, (limits) =>
+      readInTurn(queue, request, reply, (limits) =>
         preview(pool, Number(request.params.id), accountOf(request).name, limits),
       ),
   );
@@ -194,7 +202,7 @@ export function addRoutes(
     { onRequest: mayUndo, bodyLimit: MAX_APPROVAL, schema: { params: oneId, body: applyBody } },
     async (request, reply): Promise<ApplyResponse> =>
       // Isn't stopped if the caller leaves, because then nobody would know what became of it.
-      inTurn(request, reply, async () => {
+      inTurn(queue, request, reply, async () => {
         const { fingerprint, items, answers = {} } = request.body;
         const actionId = Number(request.params.id);
         const { name: actor } = accountOf(request);

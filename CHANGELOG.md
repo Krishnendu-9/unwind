@@ -12,6 +12,9 @@ What is new in each version of Unwind, with the newest version first.
 
 ### Fixed
 
+- Lists of actions wait for their turn too, and stop when nobody waits for them any more. Before, a few
+  people who reloaded the page often could take every connection to the database.
+- The actions of one person are found without reading everyone else's.
 - An undo that was saved is no longer reported as an error if the check for late copies fails after it.
 - If a confirmed undo fails, for example because a row is locked, it can be confirmed again. Before, the
   first person had to ask again.
