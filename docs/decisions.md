@@ -881,3 +881,8 @@ Each entry says what was chosen, what else was considered, and why.
 
 **Chosen:** the confirmation is an entry of its own in the sealed log, with the undo that it belongs to. **Alternative:** add the names to the entry of the undo.
 **Why:** a second person is there to make one person honest, so the record of it must not be easier to change than the rest. Adding it to the undo's entry would change its text, and every older seal would look broken. Confirmations from before this have no undo to point at and stay unsealed. `forget` withdraws all requests that still wait. Looking for the ones that name the row would be more code for something that takes a minute to ask for again.
+
+### 171. A failed check afterwards is not a failed undo
+
+**Chosen:** if looking for late copies fails after the undo was saved, the result is still "undone", and says that this one thing isn't known. **Alternative:** try again until it works.
+**Why:** a migration that waited behind the undo gets the table as soon as the undo ends, and then the check runs into its time limit. The command line ended with an error, although everything had been put back. Whoever reads that tries again, or repairs the data by hand. The preview of an undone action makes the same check, so nothing is lost.

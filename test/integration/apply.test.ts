@@ -1,8 +1,20 @@
-import { apply, InvalidAnswersError, plan, renderResult, type ApplyResult } from '@unwind/core';
+import {
+  apply,
+  describeResult,
+  InvalidAnswersError,
+  plan,
+  renderResult,
+  type ApplyResult,
+} from '@unwind/core';
 import type pg from 'pg';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act as runSql, outline, placeOrder } from '../support/actions.js';
-import { waitUntilBlocked } from '../support/blocking.js';
+import {
+  waitUntilBlocked,
+  waitUntilLocked,
+  whileUndoHoldsRows,
+  withConnection,
+} from '../support/blocking.js';
 import type { TestDatabase } from '../support/database.js';
 import { createDemoShop } from '../support/demo.js';
 
@@ -326,6 +338,34 @@ describe('copies saved too late', () => {
       app.release();
     }
   });
+});
+
+it('is still a success if something goes wrong after it was saved', async () => {
+  const mistake = await act('rahul', 'Wrong price', 'update products set price = 100 where id = 1');
+  const approved = await plan(pool, mistake);
+  await withConnection(pool, async (migration) => {
+    await migration.query('begin');
+    const pending = await whileUndoHoldsRows(pool, async () => {
+      const undo = apply(pool, mistake, approved);
+      await waitUntilLocked(pool, 1);
+      // Gets the table as soon as the undo has finished, and keeps it for longer than readers wait.
+      const locked = migration.query('lock table products in access exclusive mode');
+      await waitUntilBlocked(pool);
+      return { undo, locked };
+    });
+    await pending.locked;
+    const result = await pending.undo;
+    expect(result).toMatchObject({
+      status: 'applied',
+      lateCopies: [],
+      lateCheckFailed: expect.stringContaining('lock timeout') as string,
+    });
+    const { info, message } = describeResult(result);
+    expect(message).toContain('was undone');
+    expect(info.join()).toContain('could not check');
+  });
+  const { rows } = await pool.query('select price::int as price from products where id = 1');
+  expect(rows).toEqual([{ price: 10 }]);
 });
 
 describe('orders that arrive between the preview and the undo', () => {

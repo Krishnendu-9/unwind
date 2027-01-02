@@ -52,6 +52,8 @@ export type ApplyResult =
       sideEffects: { table: string; rows: number }[];
       /** Rows that copied the value after the preview. Nobody decided about them, so they stay. */
       lateCopies: LateCopy[];
+      /** Why it isn't known whether there are more of them, in the database's words. Null if it is. */
+      lateCheckFailed: string | null;
     }
   /** There was nothing to write. */
   | { status: 'unchanged'; plan: Plan }
@@ -65,7 +67,9 @@ export type ApplyResult =
 
 type Outcome =
   | Exclude<ApplyResult, { status: 'applied' | 'failed' }>
-  | (Omit<Extract<ApplyResult, { status: 'applied' }>, 'lateCopies'> & { newCopies: LateCopy[] });
+  | (Omit<Extract<ApplyResult, { status: 'applied' }>, 'lateCopies' | 'lateCheckFailed'> & {
+      newCopies: LateCopy[];
+    });
 
 /**
  * Carries out an undo that a person approved. It locks the rows, plans again, and only goes ahead
@@ -114,17 +118,24 @@ export async function apply(
   if (outcome.status !== 'applied') {
     return outcome;
   }
-  // Without a limit, because by now the undo has happened and mustn't look like it failed.
-  const later = await inTransaction(
-    pool,
-    async (tx) => findLateCopies(await loadSnapshot(tx, actionId)),
-    'isolation level repeatable read read only',
-  );
+  // By now the undo has happened, so whatever goes wrong here mustn't look like it failed. That is
+  // also why there is no limit on rows.
+  let later: LateCopy[] = [];
+  let lateCheckFailed: string | null = null;
+  try {
+    later = await inTransaction(
+      pool,
+      async (tx) => findLateCopies(await loadSnapshot(tx, actionId)),
+      'isolation level repeatable read read only',
+    );
+  } catch (error) {
+    lateCheckFailed = error instanceof Error ? error.message : String(error);
+  }
   const { newCopies, ...applied } = outcome;
   const lateCopies = new Map(
     [...newCopies, ...later].map((copy) => [cellKey(copy.table, copy.pk, copy.column), copy]),
   );
-  return { ...applied, lateCopies: [...lateCopies.values()] };
+  return { ...applied, lateCopies: [...lateCopies.values()], lateCheckFailed };
 }
 
 async function attempt(

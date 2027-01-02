@@ -209,7 +209,7 @@ function describeLeft({ kept, plan }: Applied): string[] {
   });
 }
 
-function describeAftermath({ sideEffects, lateCopies }: Applied): string[] {
+function describeAftermath({ plan, sideEffects, lateCopies, lateCheckFailed }: Applied): string[] {
   const lines = sideEffects.map(
     ({ table, rows }) => `App triggers also changed ${count(rows, table)}`,
   );
@@ -223,6 +223,11 @@ function describeAftermath({ sideEffects, lateCopies }: Applied): string[] {
         `${count(group.length, first.table)} ${one ? 'was' : 'were'} saved after the preview and may hold a wrong ${plain(first.column)}: ${shown.join(', ')}${more}. Nothing was done with ${one ? 'it' : 'them'}. Check by hand.`,
       );
     }
+  }
+  if (lateCheckFailed !== null) {
+    lines.push(
+      `Unwind could not check whether something was saved with a wrong value while the undo ran. Look at the preview of action ${plan.action.id} again to find out.`,
+    );
   }
   return lines;
 }

@@ -12,6 +12,7 @@ What is new in each version of Unwind, with the newest version first.
 
 ### Fixed
 
+- An undo that was saved is no longer reported as an error if the check for late copies fails after it.
 - If a confirmed undo fails, for example because a row is locked, it can be confirmed again. Before, the
   first person had to ask again.
 - The server no longer installs a version of `glob` with known problems. It never used the code in question.

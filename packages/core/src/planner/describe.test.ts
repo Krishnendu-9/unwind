@@ -93,6 +93,7 @@ describe('describeResult after an undo', () => {
       kept: [],
       sideEffects: [],
       lateCopies: [],
+      lateCheckFailed: null,
       askedBy: null,
     }).done;
   const cell = { table: 'public.products', pk: pk(1) };
