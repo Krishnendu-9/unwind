@@ -8,6 +8,7 @@ import type {
   UncoveredEvent,
   UndoHistory,
 } from '../planner/snapshot.js';
+import { isSeen, type Access } from './access.js';
 import { assertNotTooMany, rowsToRead, type ReadLimits } from './limits.js';
 import { uniqueRefs, type RowRef } from './rows.js';
 
@@ -23,12 +24,14 @@ export async function matchCaptureFormats(tx: PoolClient): Promise<void> {
 export async function loadActions(
   tx: PoolClient,
   ids: readonly number[],
+  { tables }: Access = {},
 ): Promise<Record<number, ActionInfo>> {
   const { rows } = await tx.query<ActionInfo & { id: string }>(
-    `select id, label, actor, source,
+    // The app's description is about the whole action, so it can name what somebody may not see.
+    `select id, case when ${isSeen('action.id', '$2')} then label end as label, actor, source,
             to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as at
      from unwind.action where id = any ($1::bigint[])`,
-    [ids],
+    [ids, tables ?? null],
   );
   return Object.fromEntries(rows.map((row) => [Number(row.id), { ...row, id: Number(row.id) }]));
 }

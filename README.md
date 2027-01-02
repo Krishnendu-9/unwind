@@ -149,6 +149,9 @@ A `viewer` sees actions and previews, an `operator` can also undo, and an `admin
 rules. Everything that someone undoes is logged under the name of their account.
 `npx unwind user remove asha` ends it at once.
 
+With `--tables products,orders`, a `viewer` or `operator` only sees actions that changed nothing but these
+tables, and can only undo what involves no others. `npx unwind user change asha --tables all` changes that.
+
 A token runs out after 90 days. `npx unwind user renew asha` gives a new one, and `--days` chooses another
 number. With `npx unwind serve --second-person-over 1000`, an undo of more than 1,000 rows waits until
 somebody else has seen the same preview and confirmed it.

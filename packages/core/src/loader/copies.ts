@@ -8,6 +8,7 @@ import {
   type WrittenCopy,
 } from '../planner/snapshot.js';
 import { toJsonObject, type Cells, type JsonText } from '../planner/values.js';
+import { assertSeen } from './access.js';
 import { assertNotTooMany, rowsToRead, type ReadLimits } from './limits.js';
 import type { RowStore } from './rows.js';
 
@@ -56,6 +57,10 @@ export async function loadCopies(
         }
       }
     }
+    assertSeen(
+      found.map(({ table }) => table),
+      limits,
+    );
     assertNotTooMany([...copies, ...found], actionId, limits);
     await rows.load(found);
     copies = [...copies, ...found];

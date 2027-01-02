@@ -25,7 +25,8 @@ export function probesFor(drafts: readonly Draft[], history: History): Probe[] {
   const probes = new Map<string, Probe>();
   for (const dependencies of findDependencies(drafts, history).values()) {
     for (const { probe } of dependencies) {
-      probes.set(probeKey(probe), probe);
+      const key = probeKey(probe);
+      probes.set(key, { ...probe, children: probe.children || probes.get(key)?.children === true });
     }
   }
   return [...probes.values()];
@@ -64,7 +65,7 @@ function dependenciesOf(draft: Draft, siblings: readonly Draft[], history: Histo
       )) {
         const values = pick(current, key.parentColumns, key.columns);
         if (values) {
-          const probe = { table: child.name, values, nullsEqual: false };
+          const probe = { table: child.name, values, nullsEqual: false, children: true };
           found.push({ probe, role: 'child', columns: key.columns, deferrable: false });
         }
       }
@@ -82,7 +83,7 @@ function dependenciesOf(draft: Draft, siblings: readonly Draft[], history: Histo
       key.parentColumns.every((column, i) => sameValue(row[column], row[key.columns[i] ?? '']));
     if (values && !pointsAtItself) {
       found.push({
-        probe: { table: key.parent, values, nullsEqual: false },
+        probe: { table: key.parent, values, nullsEqual: false, children: false },
         role: 'parent',
         columns: key.parentColumns,
         deferrable: key.deferrable,
@@ -96,7 +97,7 @@ function dependenciesOf(draft: Draft, siblings: readonly Draft[], history: Histo
   )) {
     const values = pick(row, columns, columns, nullsEqual);
     if (values) {
-      const probe = { table: draft.table, values, nullsEqual };
+      const probe = { table: draft.table, values, nullsEqual, children: false };
       found.push({ probe, role: 'unique', columns, deferrable: false });
     }
   }

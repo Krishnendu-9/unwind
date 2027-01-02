@@ -20,6 +20,8 @@ export interface FoundAccount extends Account {
   /** When the token runs out, or null if it never does. UTC, ISO 8601. */
   expiresAt: string | null;
   expired: boolean;
+  /** Full names of the only tables it may see. Null if it may see all. */
+  tables: string[] | null;
 }
 
 export interface StoredAccount extends FoundAccount {
@@ -34,6 +36,8 @@ export interface NewAccount extends Account {
   token?: string;
   /** After how many days the token runs out. Never, if left out. */
   days?: number;
+  /** The only tables that it may see. All, if left out. Not for an admin. */
+  tables?: readonly string[];
 }
 
 const MAX_DAYS = 3_650;
@@ -44,7 +48,7 @@ const MAX_DAYS = 3_650;
  */
 export async function addAccount(
   pool: Pool,
-  { name, role, createdBy, days, token = newToken() }: NewAccount,
+  { name, role, createdBy, days, tables, token = newToken() }: NewAccount,
 ): Promise<string> {
   if (name.trim() !== name || printable(name) !== name || name.length < 1 || name.length > 100) {
     throw new Error('The name needs 1 to 100 characters, without line breaks or spaces around it');
@@ -57,10 +61,11 @@ export async function addAccount(
     throw new Error(`The access token ${problem}`);
   }
   checkDays(days);
+  const seen = tables ? await fullNames(pool, tables) : null;
   await pool.query(
-    `insert into unwind.account (name, role, token_hash, created_by, expires_at)
-     values ($1, $2, $3, $4, now() + make_interval(days => $5))`,
-    [name, role, hash(token), createdBy ?? null, days ?? null],
+    `insert into unwind.account (name, role, token_hash, created_by, expires_at, tables)
+     values ($1, $2, $3, $4, now() + make_interval(days => $5), $6)`,
+    [name, role, hash(token), createdBy ?? null, days ?? null, seen],
   );
   return token;
 }
@@ -82,6 +87,41 @@ export async function renewAccount(
     [name, hash(token), days ?? null],
   );
   return rowCount === 1 ? token : undefined;
+}
+
+/**
+ * Changes which tables an account may see. Null means all. It counts from the next request, and the
+ * token stays the same. Returns false if there is no account with this name.
+ */
+export async function changeAccount(
+  pool: Pool,
+  name: string,
+  { tables }: { tables: readonly string[] | null },
+): Promise<boolean> {
+  const { rowCount } = await pool.query(
+    `update unwind.account set tables = $2 where lower(name) = lower($1) and removed_at is null`,
+    [name, tables && (await fullNames(pool, tables))],
+  );
+  return rowCount === 1;
+}
+
+/** The names that the log uses. A misspelt one would only be noticed when somebody sees nothing. */
+async function fullNames(pool: Pool, tables: readonly string[]): Promise<string[]> {
+  if (tables.length === 0) {
+    throw new Error('Name at least one table that the account may see');
+  }
+  const { rows } = await pool.query<{ given: string; name: string; known: boolean }>(
+    `select given, name, exists (select from unwind.tracked_table t where t.table_name = name)
+       or exists (select from unwind.change c where c.table_name = name) as known
+     from (select given, coalesce(unwind.qualified_name(to_regclass(given)), given) as name
+           from unnest($1::text[]) given) named`,
+    [tables],
+  );
+  const unknown = rows.find(({ known }) => !known);
+  if (unknown) {
+    throw new Error(`Unwind doesn't track a table ${unknown.given}`);
+  }
+  return [...new Set(rows.map(({ name }) => name))].sort();
 }
 
 function newToken(): string {
@@ -110,7 +150,7 @@ export async function listAccounts(pool: Pool): Promise<StoredAccount[]> {
   const { rows } = await pool.query<StoredAccount>(
     `select name, role, created_by as "createdBy",
             ${UTC('created_at')} as at, ${UTC('expires_at')} as "expiresAt",
-            coalesce(expires_at <= now(), false) as expired
+            coalesce(expires_at <= now(), false) as expired, tables
      from unwind.account where removed_at is null order by lower(name)`,
   );
   return rows;
@@ -122,7 +162,7 @@ export function renderAccounts(
 ): string {
   const width = accounts.reduce((most, { name }) => Math.max(most, name.length), 0);
   return accounts
-    .map(({ name, role, at, createdBy, expiresAt, expired }) =>
+    .map(({ name, role, at, createdBy, expiresAt, expired, tables }) =>
       [
         printable(name).padEnd(width),
         `  ${role.padEnd(8)}  added ${formatTime(at, timeZone)}`,
@@ -130,6 +170,7 @@ export function renderAccounts(
         expiresAt === null
           ? ', never runs out'
           : `, ${expired ? 'ran out' : 'runs out'} ${formatTime(expiresAt, timeZone)}`,
+        tables === null ? '' : `, only sees ${printable(tables.join(', '))}`,
         '\n',
       ].join(''),
     )
@@ -139,7 +180,8 @@ export function renderAccounts(
 /** Whose token this is, even if it has run out. The operator may ask this. */
 export async function findAccount(pool: Pool, token: string): Promise<FoundAccount | undefined> {
   const { rows } = await pool.query<FoundAccount>(
-    `select name, role, ${UTC('expires_at')} as "expiresAt", expired from unwind.find_account($1)`,
+    `select name, role, ${UTC('expires_at')} as "expiresAt", expired, tables
+     from unwind.find_account($1)`,
     [hash(token)],
   );
   return rows[0];

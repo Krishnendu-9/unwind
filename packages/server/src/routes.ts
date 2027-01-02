@@ -13,6 +13,7 @@ import {
   planApproved,
   rejectRule,
   requestUndo,
+  type Access,
   type ActionSummary,
   type Answers,
   type NewRule,
@@ -149,15 +150,15 @@ export function addRoutes(
       }, previewSeconds * 1000);
       try {
         const signal = AbortSignal.any([left, tooSlow.signal]);
-        return await read({ maxRows, statementTimeoutMs, signal });
+        return await read({ maxRows, statementTimeoutMs, signal, ...accessOf(request) });
       } finally {
         clearTimeout(timer);
       }
     });
 
   api.get('/me', async (request): Promise<Me> => {
-    const { name: own, role, expiresAt } = accountOf(request);
-    return Promise.resolve({ name: own, role, expiresAt });
+    const { name: own, role, expiresAt, tables } = accountOf(request);
+    return Promise.resolve({ name: own, role, expiresAt, tables });
   });
 
   api.get<{ Querystring: { before?: string; limit?: string; actor?: string } }>(
@@ -206,6 +207,7 @@ export function addRoutes(
         const { fingerprint, items, answers = {} } = request.body;
         const actionId = Number(request.params.id);
         const { name: actor } = accountOf(request);
+        const access = accessOf(request);
         const approved = { fingerprint, items: items.map((item) => ({ id: item })) };
         const asked = await findUndoRequest(pool, actionId);
         const confirms =
@@ -219,6 +221,7 @@ export function addRoutes(
           actor,
           maxRows,
           maxRowsWritten: secondPersonOver,
+          ...access,
           ...(confirms && { confirms: asked }),
         });
         if (result.status === 'needs_second_person') {
@@ -241,13 +244,21 @@ export function addRoutes(
                 }
               : view,
           ...(result.status === 'stale'
-            ? { preview: { ...(await describe(pool, result.plan)), request: null } }
+            ? { preview: { ...(await describe(pool, result.plan, access)), request: null } }
             : {}),
         };
       }),
   );
 
-  api.get('/rules', async (): Promise<RuleList> => ({ rules: await listRules(pool) }));
+  api.get('/rules', async (request): Promise<RuleList> => {
+    const { tables } = accountOf(request);
+    const rules = await listRules(pool);
+    return {
+      rules: rules.filter(({ table, sourceTable }) =>
+        [table, sourceTable ?? table].every((one) => tables?.includes(one) ?? true),
+      ),
+    };
+  });
 
   api.post<{ Body: NewRule }>(
     '/rules',
@@ -279,6 +290,12 @@ export function addRoutes(
       return { id: Number(params.id), status: 'rejected' };
     },
   );
+}
+
+/** What everything that reads the log for this request has to leave out. */
+function accessOf(request: FastifyRequest): Access {
+  const { tables } = accountOf(request);
+  return tables === null ? {} : { tables };
 }
 
 function toLine(action: ActionSummary): ActionLine {
@@ -325,6 +342,6 @@ function sameAnswers(a: Answers, b: Answers, items: readonly string[]): boolean 
   return decisions(a) === decisions(b);
 }
 
-function describe(pool: Pool, undo: Plan, limits: TimeLimits = {}): Promise<PreviewView> {
+function describe(pool: Pool, undo: Plan, limits: TimeLimits & Access): Promise<PreviewView> {
   return describePlan(pool, undo, { ...limits, maxRows: MAX_ROWS });
 }

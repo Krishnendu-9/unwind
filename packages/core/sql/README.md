@@ -27,7 +27,7 @@ older file can therefore hold an older version of a function. This is where the 
 | `end_removal`          | [016_seals.sql](migrations/016_seals.sql)                   |
 | `ensure_action`        | [011_confirm_undo.sql](migrations/011_confirm_undo.sql)     |
 | `exact_time`           | [016_seals.sql](migrations/016_seals.sql)                   |
-| `find_account`         | [017_account_safety.sql](migrations/017_account_safety.sql) |
+| `find_account`         | [021_account_tables.sql](migrations/021_account_tables.sql) |
 | `find_undo_request`    | [017_account_safety.sql](migrations/017_account_safety.sql) |
 | `finish_undo`          | [019_confirmations.sql](migrations/019_confirmations.sql)   |
 | `foreign_code`         | [012_foreign_code.sql](migrations/012_foreign_code.sql)     |

@@ -1,5 +1,6 @@
 import type { PoolClient } from 'pg';
 import { loadTableFacts } from './catalog.js';
+import { assertSeen, exists } from './loader/access.js';
 import { loadCopies } from './loader/copies.js';
 import { ActionNotFoundError, type ReadLimits } from './loader/limits.js';
 import {
@@ -16,7 +17,7 @@ import {
 import { lookUp, RowStore } from './loader/rows.js';
 import { foldChanges } from './planner/fold.js';
 import { neededProbes } from './planner/plan.js';
-import type { History, Snapshot } from './planner/snapshot.js';
+import { probeKey, type History, type Snapshot } from './planner/snapshot.js';
 import { listApprovedRules } from './rules.js';
 
 /**
@@ -30,7 +31,7 @@ export async function loadSnapshot(
 ): Promise<Snapshot> {
   await matchCaptureFormats(tx);
   const action = (await loadActions(tx, [actionId]))[actionId];
-  if (!action) {
+  if (!action || !(await exists(tx, actionId, limits))) {
     throw new ActionNotFoundError(actionId);
   }
   const changes = await loadChanges(tx, actionId, limits);
@@ -63,9 +64,11 @@ export async function loadSnapshot(
     action,
     changes,
     laterChanges,
-    laterActions: await loadActions(tx, [
-      ...new Set(laterChanges.map((change) => change.actionId)),
-    ]),
+    laterActions: await loadActions(
+      tx,
+      [...new Set(laterChanges.map((change) => change.actionId))],
+      limits,
+    ),
     currentRows: rows.found,
     copies,
     tables,
@@ -76,5 +79,14 @@ export async function loadSnapshot(
     refusalsMissing: await areRefusalsMissing(tx, actionId),
     undone: await loadUndoHistory(tx, actionId),
   };
-  return { ...history, matches: await lookUp(tx, neededProbes(history), tables) };
+  const probes = neededProbes(history);
+  const matches = await lookUp(tx, probes, tables);
+  // That a row which another one points at exists is no secret: the other one has its key.
+  assertSeen(
+    probes
+      .filter((probe) => probe.children && (matches[probeKey(probe)] ?? []).length > 0)
+      .map(({ table }) => table),
+    limits,
+  );
+  return { ...history, matches };
 }

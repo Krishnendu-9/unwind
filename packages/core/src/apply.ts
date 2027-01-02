@@ -2,6 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import pg, { type Pool, type PoolClient } from 'pg';
 import { loadSnapshot } from './loader.js';
 import { sameColumns } from './loader/rows.js';
+import type { Access } from './loader/access.js';
 import { UntrustedCodeError, type ReadLimits } from './loader/limits.js';
 import { asLockedOut, LockedOutError, Patience } from './patience.js';
 import { compareWithApproved, type Approved } from './planner/approval.js';
@@ -20,7 +21,7 @@ const LOCK_BATCH = 500;
 /** Answers by group id or item id. An answer for an item wins over the one for its group. */
 export type Answers = Readonly<Record<string, Answer>>;
 
-export interface ApplyOptions extends Pick<ReadLimits, 'maxRows'> {
+export interface ApplyOptions extends Pick<ReadLimits, 'maxRows' | 'tables'> {
   /** Who is undoing the action. */
   actor?: string;
   answers?: Answers;
@@ -125,7 +126,7 @@ export async function apply(
   try {
     later = await inTransaction(
       pool,
-      async (tx) => findLateCopies(await loadSnapshot(tx, actionId)),
+      async (tx) => findLateCopies(await loadSnapshot(tx, actionId, seenBy(options))),
       'isolation level repeatable read read only',
     );
   } catch (error) {
@@ -136,6 +137,11 @@ export async function apply(
     [...newCopies, ...later].map((copy) => [cellKey(copy.table, copy.pk, copy.column), copy]),
   );
   return { ...applied, lateCopies: [...lateCopies.values()], lateCheckFailed };
+}
+
+/** What still counts where there is no limit on rows. */
+function seenBy({ tables }: ApplyOptions): Access {
+  return tables ? { tables } : {};
 }
 
 async function attempt(
@@ -376,7 +382,7 @@ async function explainFailure(
 ): Promise<ApplyResult> {
   const now = await inTransaction(
     pool,
-    async (tx) => compareWithApproved(await loadSnapshot(tx, actionId), approved),
+    async (tx) => compareWithApproved(await loadSnapshot(tx, actionId, seenBy(options)), approved),
     'isolation level repeatable read read only',
   );
   const { plan: current } = now;

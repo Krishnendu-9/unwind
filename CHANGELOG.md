@@ -8,6 +8,9 @@ What is new in each version of Unwind, with the newest version first.
 
 - The demo can be put on the internet, with HTTPS and a new shop every hour. See `demo/live`.
 
+- An account can be limited to some tables: `unwind user add <name> --role viewer --tables products`.
+  `unwind user change` changes that later.
+
 ### Changed
 
 - `unwind seal` also covers who asked for and who confirmed a large undo.

@@ -103,6 +103,20 @@ async function confirm(): Promise<void> {
 }
 
 describe('the web page', () => {
+  it('says that there can be more than an account for some tables sees', async () => {
+    await wrongPrice();
+    const own = await addAccount(pool, { name: 'Omar', role: 'operator', tables: ['products'] });
+    await signIn(own);
+    await page.getByRole('link', { name: 'Change price of shoes' }).waitFor();
+    const list = await page.locator('main').innerText();
+    expect(list).toContain('Your account only sees what changed nothing but products.');
+    expect(list).not.toContain('Order');
+
+    await page.getByRole('link', { name: 'Change price of shoes' }).click();
+    await page.getByText("tables that your account can't see").waitFor();
+    complaints = complaints.filter((text) => !text.includes('403'));
+  });
+
   it('undoes a mistake from the list to the result', async () => {
     await wrongPrice();
     await signIn();

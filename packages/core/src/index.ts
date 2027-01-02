@@ -1,5 +1,6 @@
 export {
   addAccount,
+  changeAccount,
   findAccount,
   hasAccounts,
   listAccounts,
@@ -26,6 +27,7 @@ export {
   type ScrubResult,
 } from './housekeeping.js';
 export { checkReady, install, type InstallResult } from './install.js';
+export { HiddenTablesError, type Access } from './loader/access.js';
 export {
   ActionNotFoundError,
   HiddenRowsError,

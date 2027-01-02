@@ -205,6 +205,8 @@ export interface Probe {
   values: Cells;
   /** Whether two nulls count as equal. */
   nullsEqual: boolean;
+  /** Whether it looks for rows that point at one that may be deleted. */
+  children: boolean;
 }
 
 export function probeKey(probe: Probe): string {

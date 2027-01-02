@@ -1,6 +1,7 @@
 import type { ForeignCode, TableFacts } from '../planner/snapshot.js';
 import { describeForeignCode } from '../planner/words.js';
 import type { TimeLimits } from '../transaction.js';
+import type { Access } from './access.js';
 
 export class ActionNotFoundError extends Error {
   constructor(actionId: number) {
@@ -28,7 +29,7 @@ export class UntrustedCodeError extends Error {
 }
 
 /** What a program that works for several people at once can afford for one of them. */
-export interface ReadLimits extends TimeLimits {
+export interface ReadLimits extends TimeLimits, Access {
   /**
    * The most rows to read of each kind: rows the action changed, later changes to them, and copies.
    * All of them have to fit into memory.

@@ -420,6 +420,33 @@ describe('user', () => {
     expect((await unwind(['user', 'renew', 'Ben'])).code).toBe(5);
   });
 
+  it('limits an account to some tables, and changes that later', async () => {
+    const added = await unwind([
+      ...['user', 'add', 'Asha', '--role', 'viewer'],
+      ...['--tables', 'products, public."orders"'],
+    ]);
+    expect(added).toMatchObject({ code: 0, err: '' });
+    const only = ', only sees public.orders, public.products\n';
+    expect((await unwind(['user'])).out).toContain(only);
+    const renewed = await unwind(['user', 'renew', 'Asha']);
+    expect(renewed.code).toBe(0);
+    expect((await unwind(['user'])).out).toContain(only);
+
+    const all = await unwind(['user', 'change', 'asha', '--tables', 'all']);
+    expect(all).toMatchObject({ code: 0, out: 'asha now sees all tables\n' });
+    expect((await unwind(['user'])).out).not.toContain('only sees');
+    const some = await unwind(['user', 'change', 'Asha', '--tables', 'orders']);
+    expect(some).toMatchObject({ code: 0, out: 'Asha now sees only orders\n' });
+    expect((await unwind(['user', 'change', 'Ben', '--tables', 'all'])).code).toBe(5);
+
+    const wrong = await unwind(['user', 'change', 'Asha', '--tables', 'order']);
+    expect(wrong.code).toBe(5);
+    expect(wrong.err).toContain("doesn't track a table order");
+    const admin = await unwind(['user', 'add', 'Ada', '--role', 'admin', '--tables', 'orders']);
+    expect(admin.code).toBe(5);
+    expect(admin.err).toContain('An admin sees all tables');
+  });
+
   it.each([
     [['add']],
     [['add', 'Asha', '--role', 'viewer', '--days', 'soon']],
@@ -432,6 +459,12 @@ describe('user', () => {
     [['remove']],
     [['remove', 'Asha', '--role', 'viewer']],
     [['rename', 'Asha']],
+    [['change', 'Asha']],
+    [['change', 'Asha', '--tables', 'products,,orders']],
+    [['change', 'Asha', '--tables', 'all', '--role', 'viewer']],
+    [['change', 'Asha', '--tables', 'all', '--days', '3']],
+    [['renew', 'Asha', '--tables', 'all']],
+    [['--tables', 'all']],
   ])('explains what is wrong with: %j', async (args) => {
     expect((await unwind(['user', ...args])).code).toBe(2);
   });

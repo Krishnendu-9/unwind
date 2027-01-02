@@ -6,6 +6,8 @@ import type { Account, Answer, PreviewView, ResultView, StoredRule } from '@unwi
 export interface Me extends Account {
   /** When the access token runs out, or null if it never does. */
   expiresAt: string | null;
+  /** The only tables that this account sees, or null if it sees all. */
+  tables: string[] | null;
 }
 
 export interface PreviewResponse extends PreviewView {

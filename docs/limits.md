@@ -99,7 +99,10 @@ What Unwind cannot see or does not support. This list grows as each part is buil
 - An access token is all that someone needs to sign in. There is no password and no second step. It runs out after 90 days unless you choose otherwise, and tokens from before version 0.1.0 never do. If one gets lost, run `unwind user renew` or remove the account.
 - Only the web page and its API know accounts and roles. With the database user of the server, or on the command line, anyone can undo under any name. The log then only shows that database user.
 - The name of a removed account can be given to someone else. The log then doesn't tell the two apart.
-- All accounts see the same data. A `viewer` sees every tracked table, with old and new values, unless a `redact` rule keeps a column out of the log.
+- An account sees every tracked table, with old and new values, unless it was added with `--tables` or a `redact` rule keeps a column out of the log.
+- With `--tables`, an account sees only actions that changed nothing else. It can't undo what would involve another table, such as a wrong price that orders copied. Somebody who sees both has to do that. It still sees that there are other tables: a warning or the reason for a failed undo can name one. It never sees their rows.
+- Only the server checks which tables an account may see, as with roles. Choosing single columns or rows isn't possible. What the app reports as refused because of a visible row is shown as the app wrote it.
+- If an app's trigger writes to a hidden table during an undo, the person who did the undo won't see that undo in the list.
 - One person can undo anything alone, unless the server was started with `--second-person-over <rows>`. Then a larger undo waits until somebody else confirms it. A request counts for a day.
 - The limit is for one undo. Someone could undo several smaller actions one after another. It also doesn't count for the command line.
 - Whoever may add accounts can make a second one, and so be both people.

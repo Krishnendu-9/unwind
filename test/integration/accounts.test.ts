@@ -51,7 +51,7 @@ describe('accounts', () => {
     const asha = await addAccount(pool, { name: 'Asha', role: 'operator', createdBy: 'rahul' });
     const ben = await addAccount(pool, { name: 'ben', role: 'viewer' });
     expect(await hasAccounts(pool)).toBe(true);
-    const lasting = { expired: false, expiresAt: null };
+    const lasting = { expired: false, expiresAt: null, tables: null };
     expect(await findAccount(pool, asha)).toEqual({ name: 'Asha', role: 'operator', ...lasting });
     expect(await findAccount(pool, ben)).toEqual({ name: 'ben', role: 'viewer', ...lasting });
     for (const wrong of ['', 'Asha', `${asha}x`, asha.toLowerCase(), asha.slice(1)]) {
@@ -253,6 +253,7 @@ describe('what an account may do on the server', () => {
       name: 'Ada',
       role: 'admin',
       expiresAt: null,
+      tables: null,
     });
     await removeAccount(pool, 'Ada');
     expect((await ask('admin', 'GET', '/me')).status).toBe(401);

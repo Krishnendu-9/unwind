@@ -27,6 +27,9 @@ export function describeError(error: unknown): string {
     if (error.constraint === 'account_name') {
       return 'There is already an account with this name.';
     }
+    if (error.constraint === 'account_admin_sees_all') {
+      return 'An admin sees all tables, because the rules are about all of them.';
+    }
     if (error.constraint === 'rule_only_once') {
       return 'There is already a rule like this.';
     }

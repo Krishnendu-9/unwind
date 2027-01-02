@@ -1,5 +1,6 @@
 import type { Pool, PoolClient } from 'pg';
 import { loadTableFacts } from './catalog.js';
+import type { Access } from './loader/access.js';
 import { RowStore, type RowRef } from './loader/rows.js';
 import { getAction } from './log.js';
 import {
@@ -22,7 +23,7 @@ import { inTransaction, type TimeLimits } from './transaction.js';
 export async function describePlan(
   pool: Pool,
   undo: Plan,
-  { maxRows = Infinity, ...limits }: { maxRows?: number } & TimeLimits = {},
+  { maxRows = Infinity, ...limits }: { maxRows?: number } & TimeLimits & Access = {},
 ): Promise<PreviewView> {
   // The first round only finds out which rows are shown. A plan can have many more.
   const shown: RowRef[] = [];
@@ -43,7 +44,7 @@ async function findNames(
   pool: Pool,
   actionId: number,
   shown: readonly RowRef[],
-  limits: TimeLimits,
+  limits: TimeLimits & Access,
 ): Promise<NameOf> {
   const { rows } = await getAction(pool, actionId, limits);
   // If the mistake renamed or deleted something, people know it by its old name.
@@ -58,7 +59,11 @@ async function findNames(
   return inTransaction(
     pool,
     async (tx) => {
-      const facts = await loadReadableTables(tx, [...new Set(unnamed.map(({ table }) => table))]);
+      const facts = await loadReadableTables(
+        tx,
+        [...new Set(unnamed.map(({ table }) => table))],
+        limits,
+      );
       const current = new RowStore(tx, facts);
       await current.load(unnamed);
       const ownName: NameOf = (table, pk) => {
@@ -110,6 +115,7 @@ async function findNames(
 async function loadReadableTables(
   tx: PoolClient,
   names: readonly string[],
+  { tables }: Access,
 ): ReturnType<typeof loadTableFacts> {
   const facts = await loadTableFacts(tx, names);
   const { rows } = await tx.query<{ name: string }>(
@@ -121,7 +127,10 @@ async function loadReadableTables(
   return Object.fromEntries(
     Object.entries(facts).filter(
       ([name, { hidesRows, foreignCode }]) =>
-        readable.has(name) && !hidesRows && !foreignCode.some(({ onRead }) => onRead),
+        (tables?.includes(name) ?? true) &&
+        readable.has(name) &&
+        !hidesRows &&
+        !foreignCode.some(({ onRead }) => onRead),
     ),
   );
 }

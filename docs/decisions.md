@@ -911,3 +911,8 @@ Each entry says what was chosen, what else was considered, and why.
 
 **Chosen:** 30 changes a minute for one address and 2,000 an hour for everybody, only when the shop knows its web server. **Alternative:** let the web server limit them.
 **Why:** Caddy can't do that without an extra module, which would mean building our own image of it. The shop can say what is going on in a sentence, and it reuses the limiter that Unwind's own server has.
+
+### 177. Limit an account to some tables
+
+**Chosen:** an account can have a list of tables. It sees an action only if the action changed nothing else, and an undo that would involve another table is refused. **Alternative:** show the visible part of every action.
+**Why:** a support team that corrects orders has no reason to see payments. Showing half of an action would invite someone to undo half of it, and the preview couldn't say what is missing without saying what it is. An action that is hidden gives the same answer as one that doesn't exist. The check is part of reading the log, where every preview and undo starts, and runs in the same transaction. The server makes it and not the database, like the check of the role: the database only knows the server's own user. An admin sees everything, because rules decide about every table.

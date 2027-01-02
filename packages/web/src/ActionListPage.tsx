@@ -38,9 +38,12 @@ function byDay(actions: readonly ActionLine[]): { day: string; actions: ActionLi
 export function ActionListPage({
   api,
   mayUndo,
+  tables,
 }: {
   api: Api;
   mayUndo: boolean;
+  /** The only tables this person sees, or null for all. */
+  tables: string[] | null;
 }): React.JSX.Element {
   const [typed, setTyped] = useState('');
   const [actor, setActor] = useState('');
@@ -92,6 +95,12 @@ export function ActionListPage({
               ? 'Find the mistake and choose Undo. You see a preview first, and nothing changes yet.'
               : 'Look at an action to see what an undo of it would do.'}
           </p>
+          {tables && (
+            <p>
+              Your account only sees what changed nothing but{' '}
+              {tables.map((table) => table.replace(/^public\./, '')).join(', ')}.
+            </p>
+          )}
         </div>
         <form
           className="inline"

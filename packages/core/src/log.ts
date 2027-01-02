@@ -1,4 +1,5 @@
 import type { Pool, PoolClient } from 'pg';
+import { isSeen, type Access } from './loader/access.js';
 import { ActionNotFoundError, type ReadLimits } from './loader/limits.js';
 import {
   areRefusalsMissing,
@@ -42,7 +43,7 @@ export interface ActionFilter {
 export async function listActions(
   pool: Pool,
   { since, actor, before, limit = 20 }: ActionFilter = {},
-  limits: TimeLimits = {},
+  { tables, ...limits }: TimeLimits & Access = {},
 ): Promise<ActionSummary[]> {
   return inTransaction(
     pool,
@@ -51,8 +52,9 @@ export async function listActions(
         tx,
         `($1::interval is null or created_at >= now() - $1::interval)
          and ($2::text is null or actor = $2)
-         and ($3::bigint is null or id < $3) order by id desc limit $4`,
-        [since ?? null, actor ?? null, before ?? null, limit],
+         and ($3::bigint is null or id < $3)
+         and ${isSeen('action.id', '$5')} order by id desc limit $4`,
+        [since ?? null, actor ?? null, before ?? null, limit, tables ?? null],
       ),
     'isolation level repeatable read read only',
     limits,
@@ -91,7 +93,10 @@ export async function getAction(
   return inTransaction(
     pool,
     async (tx) => {
-      const [summary] = await loadSummaries(tx, 'id = $1', [actionId]);
+      const [summary] = await loadSummaries(tx, `id = $1 and ${isSeen('action.id', '$2')}`, [
+        actionId,
+        limits.tables ?? null,
+      ]);
       if (!summary) {
         throw new ActionNotFoundError(actionId);
       }

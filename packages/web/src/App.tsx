@@ -91,7 +91,7 @@ export function App(): React.JSX.Element {
           </Problem>
         )}
         {actionId === undefined ? (
-          <ActionListPage api={api} mayUndo={mayUndo} />
+          <ActionListPage api={api} mayUndo={mayUndo} tables={session.tables} />
         ) : (
           <PreviewPage key={actionId} api={api} id={actionId} mayUndo={mayUndo} />
         )}

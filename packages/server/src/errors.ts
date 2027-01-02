@@ -2,6 +2,7 @@ import {
   ActionNotFoundError,
   describeError,
   HiddenRowsError,
+  HiddenTablesError,
   InvalidAnswersError,
   TooManyRowsError,
   UntrustedCodeError,
@@ -82,7 +83,11 @@ function statusOf(error: unknown): number {
   if (error instanceof ActionNotFoundError) {
     return 404;
   }
-  if (error instanceof HiddenRowsError || error instanceof UntrustedCodeError) {
+  if (
+    error instanceof HiddenRowsError ||
+    error instanceof HiddenTablesError ||
+    error instanceof UntrustedCodeError
+  ) {
     return 403;
   }
   if (error instanceof InvalidAnswersError || error instanceof TooManyRowsError) {

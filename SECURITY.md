@@ -15,7 +15,7 @@ production, and only the newest version gets fixes.
 | ------------------------------------------ | ----------------------------------------------------------------------------------- |
 | A superuser, and members of `unwind_owner` | Everything. They can change the log, but not without a trace once it is sealed      |
 | Members of `unwind_operator`               | Reading the log and undoing. They can't rewrite the log or decide what is recorded  |
-| Accounts of the web page                   | What their role allows                                                              |
+| Accounts of the web page                   | What their role allows, in the tables that they may see                             |
 | The app                                    | Saying who did something and why. It is written down next to the real database user |
 | Everyone else                              | Nothing. That includes the app's users, the owners of its tables and the AI model   |
 
@@ -36,20 +36,22 @@ production, and only the newest version gets fixes.
 
 ### With an account
 
-| Someone tries to                               | What stops them                                              | Test                                                                                                           |
-| ---------------------------------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
-| do more than their role allows                 | The server checks the role before it reads the request       | [depends on its role](test/integration/accounts.test.ts)                                                       |
-| undo something in a colleague's name           | The name comes from the account                              | [is written down under its own name, and nobody can choose another](test/integration/accounts.test.ts)         |
-| use a token that was forgotten                 | It runs out after 90 days unless someone chose otherwise     | [ends when its time is over, without keeping others in the same office out](test/integration/accounts.test.ts) |
-| undo very much alone                           | If the server is told to, somebody else has to confirm it    | [waits until someone else confirms it](test/integration/second-person.test.ts)                                 |
-| confirm something else than was asked for      | It only counts with the same preview and the same answers    | [needs both to agree on single rows too](test/integration/second-person.test.ts)                               |
-| go on after being removed                      | Every request looks the account up                           | [ends the moment the account is removed](test/integration/accounts.test.ts)                                    |
-| keep the server busy with large previews       | One at a time for each account, and only while someone waits | [of one account leave a place for everybody else](test/integration/server.test.ts)                             |
-| take every connection with lists of actions    | They have a queue of their own, smaller than the pool        | [leaves connections for everything else, however many people ask for it](test/integration/action-list.test.ts) |
-| start slow previews and leave                  | The database stops working on them                           | [stops in the database as soon as the caller leaves](test/integration/server.test.ts)                          |
-| send very many requests                        | Limits for each account and each address                     | [slows down whoever has the token too, from wherever it is used](test/integration/server.test.ts)              |
-| fill its memory                                | Limits on rows and on the size of a request                  | [is refused where nothing large is needed](test/integration/attacks.test.ts)                                   |
-| approve one thing and have another carried out | An undo only counts for the preview that was seen            | [changes nothing and sends a new preview if something changed meanwhile](test/integration/server.test.ts)      |
+| Someone tries to                               | What stops them                                               | Test                                                                                                                        |
+| ---------------------------------------------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| do more than their role allows                 | The server checks the role before it reads the request        | [depends on its role](test/integration/accounts.test.ts)                                                                    |
+| look at tables that it may not see             | An action that changed one of them looks as if there was none | [only sees actions that changed nothing else, and cannot tell that there are others](test/integration/table-access.test.ts) |
+| find out more about them through a preview     | It is refused if the undo would involve them                  | [gets no preview if the undo would involve copies in another table](test/integration/table-access.test.ts)                  |
+| undo something in a colleague's name           | The name comes from the account                               | [is written down under its own name, and nobody can choose another](test/integration/accounts.test.ts)                      |
+| use a token that was forgotten                 | It runs out after 90 days unless someone chose otherwise      | [ends when its time is over, without keeping others in the same office out](test/integration/accounts.test.ts)              |
+| undo very much alone                           | If the server is told to, somebody else has to confirm it     | [waits until someone else confirms it](test/integration/second-person.test.ts)                                              |
+| confirm something else than was asked for      | It only counts with the same preview and the same answers     | [needs both to agree on single rows too](test/integration/second-person.test.ts)                                            |
+| go on after being removed                      | Every request looks the account up                            | [ends the moment the account is removed](test/integration/accounts.test.ts)                                                 |
+| keep the server busy with large previews       | One at a time for each account, and only while someone waits  | [of one account leave a place for everybody else](test/integration/server.test.ts)                                          |
+| take every connection with lists of actions    | They have a queue of their own, smaller than the pool         | [leaves connections for everything else, however many people ask for it](test/integration/action-list.test.ts)              |
+| start slow previews and leave                  | The database stops working on them                            | [stops in the database as soon as the caller leaves](test/integration/server.test.ts)                                       |
+| send very many requests                        | Limits for each account and each address                      | [slows down whoever has the token too, from wherever it is used](test/integration/server.test.ts)                           |
+| fill its memory                                | Limits on rows and on the size of a request                   | [is refused where nothing large is needed](test/integration/attacks.test.ts)                                                |
+| approve one thing and have another carried out | An undo only counts for the preview that was seen             | [changes nothing and sends a new preview if something changed meanwhile](test/integration/server.test.ts)                   |
 
 ### Through the app and its database
 
