@@ -1,0 +1,127 @@
+# The demo on the internet, with HTTPS and a new shop every hour. README.md next to this says how.
+# Only the web server can be reached from outside. The passwords protect nothing but made-up data, and
+# only the containers in the `inside` network can use them.
+name: unwind-live
+
+x-app: &app
+  build: ../..
+  image: unwind-demo
+  init: true
+  restart: unless-stopped
+  # Whoever breaks into one of these can change no file, gain no rights and call nobody.
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ['no-new-privileges:true']
+  pids_limit: 100
+  mem_limit: 384m
+  networks: [inside]
+
+x-check: &check
+  interval: 5s
+  timeout: 3s
+  retries: 30
+
+services:
+  web:
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    restart: unless-stopped
+    environment:
+      SHOP_HOST: ${SHOP_HOST:?Set it in demo/live/.env, for example to shop.example.org}
+      UNWIND_HOST: ${UNWIND_HOST:?Set it in demo/live/.env, for example to unwind.example.org}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Its certificates. There is a limit on how often one can ask for new ones.
+      - certificates:/data
+    ports:
+      - '80:80'
+      - '443:443'
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ['no-new-privileges:true']
+    mem_limit: 128m
+    networks:
+      outside: {}
+      inside:
+        # The shop and Unwind believe only this address about where a visitor comes from.
+        ipv4_address: 172.30.46.2
+    depends_on:
+      shop:
+        condition: service_healthy
+      unwind:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
+    restart: unless-stopped
+    # Everything is thrown away every hour, so nothing has to survive a crash.
+    command: postgres -c fsync=off -c max_wal_size=128MB -c min_wal_size=32MB -c shared_buffers=64MB
+    environment:
+      POSTGRES_PASSWORD: demo_only
+    tmpfs: /var/lib/postgresql/data:size=512m
+    mem_limit: 1g
+    security_opt: ['no-new-privileges:true']
+    networks: [inside]
+    healthcheck:
+      <<: *check
+      test: ['CMD', 'pg_isready', '-h', '127.0.0.1', '-U', 'postgres']
+
+  # Opens a new shop at every full hour. The only one that is an administrator.
+  renew:
+    <<: *app
+    command: node demo/dist/main.js renew
+    environment:
+      DATABASE_URL: postgres://postgres:demo_only@postgres/postgres
+      UNWIND_TOKEN: &token demo-token-for-the-shop
+    depends_on: &after-postgres
+      postgres:
+        condition: service_healthy
+
+  shop:
+    <<: *app
+    command: node demo/dist/main.js shop
+    environment:
+      DATABASE_URL: postgres://shop_app:shop_app@postgres/shop
+      HOST: 0.0.0.0
+      PROXY: 172.30.46.2
+      UNWIND_URL: https://${UNWIND_HOST}
+      UNWIND_TOKEN: *token
+    depends_on: *after-postgres
+    healthcheck:
+      <<: *check
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:4681').then((r) => process.exit(r.ok ? 0 : 1))",
+        ]
+
+  unwind:
+    <<: *app
+    command: node packages/cli/bin/unwind.js serve --host 0.0.0.0 --proxy 172.30.46.2 --log json
+    environment:
+      DATABASE_URL: postgres://unwind_web:unwind_web@postgres/shop
+    depends_on: *after-postgres
+    healthcheck:
+      <<: *check
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:4680/readyz').then((r) => process.exit(r.ok ? 0 : 1))",
+        ]
+
+networks:
+  outside: {}
+  # No way out to the internet, and none in.
+  inside:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.46.0/24
+          # For all others, so that nobody takes the web server's address before it starts.
+          ip_range: 172.30.46.128/25
+
+volumes:
+  certificates:

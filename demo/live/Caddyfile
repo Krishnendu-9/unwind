@@ -1,0 +1,25 @@
+# Gets certificates from Let's Encrypt by itself. For names that end in .localhost it makes its own,
+# which browsers don't trust. That is enough to try this on one computer.
+
+(common) {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	request_body {
+		max_size 1MB
+	}
+}
+
+{$SHOP_HOST} {
+	import common
+	reverse_proxy shop:4681
+}
+
+{$UNWIND_HOST} {
+	import common
+	# The token of this demo is public, and its numbers are nobody's business.
+	respond /metrics 404
+	reverse_proxy unwind:4680
+}

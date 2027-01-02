@@ -37,7 +37,8 @@ Open the made-up shop at **http://localhost:4681** and follow the steps there. Y
 yourself, let the day go on, and undo the mistake in Unwind at http://localhost:4680. The access token
 is `demo-token-for-the-shop`.
 
-`docker compose down` stops the demo and leaves no data behind.
+`docker compose down` stops the demo and leaves no data behind. To put it on the internet for others to
+try, see [demo/live](demo/live/README.md).
 
 ## Does it work?
 

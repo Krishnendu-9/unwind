@@ -18,7 +18,10 @@ it('names every Docker image by its hash, and tests the PostgreSQL that the demo
   expect(node.length).toBe(2);
   expect(new Set(node).size).toBe(1);
   expect(node[0]).toMatch(/@sha256:[0-9a-f]{64}$/);
-  for (const file of ['compose.yaml', 'demo/docker-compose.yml']) {
+  for (const file of ['compose.yaml', 'demo/docker-compose.yml', 'demo/live/compose.yaml']) {
     expect(/image: (postgres\S+)/.exec(read(file))?.[1], file).toBe(postgresImage('16'));
+    for (const [, image = ''] of read(file).matchAll(/^ +image: (\S+)/gm)) {
+      expect(image, file).toMatch(/^unwind-demo$|@sha256:[0-9a-f]{64}$/);
+    }
   }
 });

@@ -4,6 +4,10 @@ What is new in each version of Unwind, with the newest version first.
 
 ## Unreleased
 
+### Added
+
+- The demo can be put on the internet, with HTTPS and a new shop every hour. See `demo/live`.
+
 ### Changed
 
 - `unwind seal` also covers who asked for and who confirmed a large undo.

@@ -147,8 +147,8 @@ export interface Stock {
   orders: { id: number; email: string; name: string; quantity: number; price: string }[];
 }
 
-export async function readShop(pool: Pool): Promise<Stock> {
-  const [products, customers, orders] = await Promise.all([
+export async function readShop(pool: Pool): Promise<Stock & { database: string }> {
+  const [products, customers, orders, databases] = await Promise.all([
     pool.query<Stock['products'][number]>(
       'select id, name, category, price::text, stock from products order by id',
     ),
@@ -158,6 +158,15 @@ export async function readShop(pool: Pool): Promise<Stock> {
        from orders o join customers c on c.id = o.customer_id join products p on p.id = o.product_id
        order by o.id desc limit 20`,
     ),
+    // Another number means that the shop was replaced by a new one, even if it has the same name.
+    pool.query<{ oid: string }>(
+      'select oid::text from pg_database where datname = current_database()',
+    ),
   ]);
-  return { products: products.rows, customers: customers.rows, orders: orders.rows };
+  return {
+    products: products.rows,
+    customers: customers.rows,
+    orders: orders.rows,
+    database: databases.rows[0]?.oid ?? '',
+  };
 }

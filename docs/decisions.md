@@ -901,3 +901,13 @@ Each entry says what was chosen, what else was considered, and why.
 
 **Chosen:** Miniflux from its official image, used through its own API, in the normal tests. **Alternative:** only its tables, filled by us.
 **Why:** our own two apps could be easier than we notice. An app that we only filled with data would still be changed the way we imagine. Miniflux needs nothing but PostgreSQL, starts in a few seconds, and has things that our shops lack, such as its own types, lists in a column and a search index. Its image is pinned, so a new version can't break a test by surprise.
+
+### 175. A demo that can be on the internet
+
+**Chosen:** a second Compose file with a web server in front that gets its own certificates. At every full hour, the shop's database is dropped and copied again from one that nobody has used. **Alternative:** a shop of its own for each visitor.
+**Why:** most people who hear about a project don't install it. Copying a finished database takes a fraction of a second and resets everything, including the log and its numbers. Deleting rows would leave the numbers, and would need to know every table. A shop for each visitor would be nicer, but needs somebody to clean up, and the demo isn't worth that. The process that faces visitors has no right to do any of this. Another one does it, and nobody can reach that.
+
+### 176. Limits for visitors of the shop
+
+**Chosen:** 30 changes a minute for one address and 2,000 an hour for everybody, only when the shop knows its web server. **Alternative:** let the web server limit them.
+**Why:** Caddy can't do that without an extra module, which would mean building our own image of it. The shop can say what is going on in a sentence, and it reuses the limiter that Unwind's own server has.

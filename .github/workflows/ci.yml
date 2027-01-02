@@ -86,3 +86,22 @@ jobs:
       - run: curl -sS --fail http://localhost:4681/ | grep 'GTA VI'
       - if: failure()
         run: docker compose logs
+
+  live-demo:
+    name: Demo on the internet
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SHOP_HOST: shop.localhost
+      UNWIND_HOST: unwind.localhost
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker compose -f demo/live/compose.yaml up --build --wait
+      # Its own certificate, because these names only exist here.
+      - run: curl -sS --fail --insecure https://shop.localhost/ | grep 'GTA VI'
+      - run: curl -sS --fail --insecure https://unwind.localhost/ | grep 'id="root"'
+      - run: |
+          curl -sS --fail --insecure -H 'authorization: Bearer demo-token-for-the-shop' \
+            https://unwind.localhost/api/actions | grep 'Add the first products'
+      - if: failure()
+        run: docker compose -f demo/live/compose.yaml logs

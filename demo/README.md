@@ -12,6 +12,7 @@ start it.
 | `src/server.ts`        | The shop's page                                                        |
 | `shop.css`, `theme.js` | How the page looks, and its light and dark button                      |
 | `icon.png`             | The picture in the top bar and in the browser tab                      |
+| `live/`                | The same demo for the internet, with HTTPS and a new shop every hour   |
 | `docker-compose.yml`   | Only an empty database, for working on Unwind itself (`npm run db:up`) |
 
 The demo keeps everything in memory. Stopping it and starting it again gives a new shop.

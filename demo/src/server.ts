@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { Limiter, networkOf } from '@unwind/server';
 import { fastify, type FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import { shopPage, type Notice } from './page.js';
@@ -17,6 +18,17 @@ export interface ShopOptions {
   /** Where the page sends people to undo something, and the token they need there. */
   unwindUrl: string;
   token: string;
+  /** For a shop on the internet, which is made new every hour. */
+  visitors?: VisitorLimits;
+}
+
+export interface VisitorLimits {
+  /** The server in front, which says where a visitor comes from. */
+  proxy: string;
+  /** For one visitor. */
+  changesPerMinute: number;
+  /** For all of them together, until the next new shop. */
+  changes: number;
 }
 
 type Fields = Readonly<Record<string, string>>;
@@ -25,9 +37,16 @@ type Fields = Readonly<Record<string, string>>;
 const STORY = ['/prices', '/price', '/orders', '/orders'];
 const STEPS = [1, 2, 3, 3, 4];
 
-/** The made-up shop. It is for one person who tries things out, so it has no sign-in. */
-export function createShopServer(pool: Pool, options: ShopOptions): FastifyInstance {
-  const app = fastify();
+/** The made-up shop. It is for people who try things out, so it has no sign-in. */
+export function createShopServer(
+  pool: Pool,
+  { visitors, ...options }: ShopOptions,
+): FastifyInstance {
+  const app = fastify({ ...(visitors && { trustProxy: visitors.proxy }) });
+  const limiter = new Limiter(visitors?.changesPerMinute ?? Infinity);
+  /** Changes in this shop, and which shop that is. */
+  let changes = 0;
+  let current: string | undefined;
   const css = readFileSync(new URL('../shop.css', import.meta.url), 'utf8');
   const theme = readFileSync(new URL('../theme.js', import.meta.url), 'utf8');
   const icon = readFileSync(new URL('../icon.png', import.meta.url));
@@ -52,7 +71,14 @@ export function createShopServer(pool: Pool, options: ShopOptions): FastifyInsta
   });
 
   app.get('/', async (_request, reply) => {
-    const page = shopPage({ ...(await readShop(pool)), ...options, notice, now: STEPS[done] ?? 1 });
+    const shop = await readShop(pool);
+    if (current !== undefined && shop.database !== current) {
+      changes = 0;
+      done = 0;
+      notice = undefined;
+    }
+    current = shop.database;
+    const page = shopPage({ ...shop, ...options, notice, now: STEPS[done] ?? 1 });
     notice = undefined;
     return reply.type('text/html; charset=utf-8').header('cache-control', 'no-store').send(page);
   });
@@ -65,8 +91,18 @@ export function createShopServer(pool: Pool, options: ShopOptions): FastifyInsta
 
   /** Does what a form asks, and shows the shop again with what came of it. */
   const onSubmit = (url: string, act: (fields: Fields) => Promise<string>): void => {
-    app.post<{ Body: Fields | undefined }>(url, async ({ body }, reply) => {
+    app.post<{ Body: Fields | undefined }>(url, async ({ body, ip }, reply) => {
       try {
+        if (limiter.secondsToWait(networkOf(ip)) > 0) {
+          throw new ShopError('That was a lot at once. Wait a minute, and then go on.');
+        }
+        if (visitors && changes >= visitors.changes) {
+          throw new ShopError(
+            'This shop has seen enough for now. At the full hour, a new one opens.',
+          );
+        }
+        limiter.count(networkOf(ip));
+        changes += 1;
         notice = { text: await act(body ?? {}), problem: false };
         if (url === '/story') {
           done = STORY.length;
