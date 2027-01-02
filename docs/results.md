@@ -169,6 +169,27 @@ And without rules:
   is the same as in the shop.
 - We made up this company too. A real one can have other gaps.
 
+## Does it work with an app that somebody else wrote?
+
+The shop and the company were made up for these tests, so they could be too easy. We also tried
+[Miniflux](https://github.com/miniflux/v2) 2.3.7, a feed reader that many people host for themselves. It
+ran from its official image, with its own 14 tables and without any change for Unwind. All mistakes were
+made, and all results read, through the app's own API. The articles were made up. Seven tables were
+tracked, and one rule was added: ignore `entries.changed_at`, the time of the last change.
+
+| Mistake in the app                     | After the undo                                                                                                                 |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Everything marked as read              | Unread again, without a question. What had been read before stays read. A star and an article that came later are still there. |
+| A category deleted, and with it a feed | The category, the feed, its articles and their attachments are back, and the app goes on with them.                            |
+| A feed deleted, and then its category  | The feed alone is refused and nothing changes. After the category is back, the feed can be too.                                |
+
+Without the rule, the first undo asked one question that nobody needs: about the time of the last change
+of the article with the star. An app that isn't told about Unwind has another disadvantage. The list of
+actions can't say who did something or what it was called, only when it was and what changed.
+
+These are three situations in one app, so they show that it can work, and not how often it does. They run
+with every change to Unwind, in [real-app.test.ts](../test/integration/real-app.test.ts).
+
 ## What does it cost?
 
 **How it was measured.** Two databases hold the same shop with 10,000 products. Unwind tracks one of

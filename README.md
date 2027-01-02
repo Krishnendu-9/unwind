@@ -54,6 +54,8 @@ In 6,511 of the days, the mistake had changed something.
   value back left one in 24.1%.
 - **When the mistake decided whether a later action succeeded** (572 days), 84.3% had a hidden error.
   If a customer was deleted by mistake and their order was refused, no undo can bring that order back.
+- **In an app that somebody else wrote**, the feed reader Miniflux, it undid "mark everything as read" and
+  a deleted category. Nothing in the app was changed for it.
 - **Recording has a price.** Small transactions took 0.5 to 2.5 ms longer, and a statement that changes
   10,000 rows took 17 times as long.
 

@@ -17,6 +17,8 @@ updates:
         update-types: ['version-update:semver-major']
       - dependency-name: '@testcontainers/postgresql'
         update-types: ['version-update:semver-major']
+      - dependency-name: testcontainers
+        update-types: ['version-update:semver-major']
       - dependency-name: fast-check
         update-types: ['version-update:semver-major']
       # Describes the oldest Node that is supported.

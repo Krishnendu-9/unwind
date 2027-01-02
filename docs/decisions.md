@@ -896,3 +896,8 @@ Each entry says what was chosen, what else was considered, and why.
 
 **Chosen:** an index on the actor and the action's number, for actions that have one. **Alternative:** none, as before.
 **Why:** the list for one person read all actions, 20,002 in our test for a single match. The index adds one small entry for each action, not for each changed row. The benchmark shows what it costs.
+
+### 174. Try it on somebody else's app
+
+**Chosen:** Miniflux from its official image, used through its own API, in the normal tests. **Alternative:** only its tables, filled by us.
+**Why:** our own two apps could be easier than we notice. An app that we only filled with data would still be changed the way we imagine. Miniflux needs nothing but PostgreSQL, starts in a few seconds, and has things that our shops lack, such as its own types, lists in a column and a search index. Its image is pinned, so a new version can't break a test by surprise.
