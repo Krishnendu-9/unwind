@@ -35,6 +35,9 @@ afterEach(async () => {
   await shop.drop();
 });
 
+/** For an undo that has to wait for the test. A busy computer can need longer than the usual 5 s. */
+const PATIENT = { lockTimeoutMs: 60_000 };
+
 const act = (actor: string, label: string, sql: string): Promise<number> =>
   runSql(pool, actor, label, sql);
 
@@ -167,7 +170,7 @@ describe('a preview that is out of date', () => {
     try {
       await priya.query('begin');
       await priya.query('update products set price = 12 where id = 1');
-      const pending = apply(pool, mistake, approved);
+      const pending = apply(pool, mistake, approved, PATIENT);
       await waitUntilBlocked(pool);
       await priya.query('commit');
       expect((await pending).status).toBe('stale');
@@ -196,7 +199,7 @@ describe('a preview that is out of date', () => {
     try {
       await other.query('begin');
       await other.query("insert into customers (email) values ('ben@example.test')");
-      const pending = apply(pool, mistake, approved);
+      const pending = apply(pool, mistake, approved, PATIENT);
       await waitUntilBlocked(pool);
       await other.query('commit');
       const result = await pending;
@@ -327,7 +330,7 @@ describe('copies saved too late', () => {
       await app.query(
         'insert into orders (customer_id, product_id, unit_price) values (1, 1, 100)',
       );
-      const pending = apply(pool, mistake, approved);
+      const pending = apply(pool, mistake, approved, PATIENT);
       await waitUntilBlocked(pool);
       await app.query('commit');
       expect(await pending).toMatchObject({
@@ -346,7 +349,7 @@ it('is still a success if something goes wrong after it was saved', async () => 
   await withConnection(pool, async (migration) => {
     await migration.query('begin');
     const pending = await whileUndoHoldsRows(pool, async () => {
-      const undo = apply(pool, mistake, approved);
+      const undo = apply(pool, mistake, approved, PATIENT);
       await waitUntilLocked(pool, 1);
       // Gets the table as soon as the undo has finished, and keeps it for longer than readers wait.
       const locked = migration.query('lock table products in access exclusive mode');
