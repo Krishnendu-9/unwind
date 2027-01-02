@@ -2,6 +2,12 @@
 
 What is new in each version of Unwind, with the newest version first.
 
+## Unreleased
+
+### Fixed
+
+- The server no longer installs a version of `glob` with known problems. It never used the code in question.
+
 ## 0.1.0 (2026-12-30)
 
 The first release. Unwind undoes one past action in a PostgreSQL database and keeps everything that was

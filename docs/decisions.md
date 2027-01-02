@@ -866,3 +866,8 @@ Each entry says what was chosen, what else was considered, and why.
 
 **Chosen:** before every statement that may have to wait, the undo asks PostgreSQL how long everyone has been waiting, and stops waiting itself 0.2 seconds before the first of them would be checked for a deadlock. **Alternative:** never wait for a row while holding others.
 **Why:** decision 50 only counted from the undo's first lock. Someone who had already waited for another customer had less time left than that. If the undo closed the circle, the app's work was cancelled. The random shop test failed once with such an error, and a planned test then showed how it can happen. Another one showed that after slow reading, a circle of two was enough, because the limit was still the one from before the reading. Asking only once, before the first lock, left an undo that reads slowly no time to wait for a trigger. We built the alternative too. It gave the undo no place in the queue, and with eight connections that changed the same four products without a pause, no undo got through. With the chosen rule, undos took about as long there as before.
+
+### 168. Send the page's files without `@fastify/static`
+
+**Chosen:** about ten lines that use `@fastify/send`, the package underneath it. **Alternative:** tell npm to use a newer `glob` than `@fastify/static` asks for.
+**Why:** `npm audit` reported two problems in `glob`. Our server never ran that code, but a check that is always red is soon ignored. The newer version installed, but npm called it invalid afterwards, so the next update could have brought the old one back. The page is three files and needs no searching of folders.

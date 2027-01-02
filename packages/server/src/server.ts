@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
-import fastifyStatic from '@fastify/static';
 import { fastify, type FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import { answerError } from './errors.js';
 import { createGuard, nameOf } from './guard.js';
 import { addHealth } from './health.js';
 import { Metrics } from './metrics.js';
+import { addPage } from './page.js';
 import { BusyError, Queue } from './queue.js';
 import { addRoutes } from './routes.js';
 
@@ -148,6 +148,6 @@ export async function createServer(
     },
     { prefix: '/api' },
   );
-  await app.register(fastifyStatic, { root: resolve(webRoot) });
+  addPage(app, resolve(webRoot));
   return app;
 }
