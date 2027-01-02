@@ -352,6 +352,30 @@ async function* readInParts<T extends object>(
   await tx.query('close part');
 }
 
+type Removal = SealReport['removals'][number];
+
+/** Steps of one `prune` follow each other within minutes, and nobody needs a line for each. */
+const SAME_RUN = 10 * 60_000;
+
+function joinSteps(removals: readonly Removal[]): (Removal & { steps: number })[] {
+  const runs: (Removal & { steps: number; until: string })[] = [];
+  for (const removal of removals) {
+    const last = runs.at(-1);
+    const isNextStep =
+      last?.kind === 'prune' &&
+      (['kind', 'what', 'by', 'dbUser'] as const).every((key) => last[key] === removal[key]) &&
+      Date.parse(removal.at) - Date.parse(last.until) < SAME_RUN;
+    if (isNextStep) {
+      last.entries += removal.entries;
+      last.steps += 1;
+      last.until = removal.at;
+    } else {
+      runs.push({ ...removal, steps: 1, until: removal.at });
+    }
+  }
+  return runs;
+}
+
 const PROBLEMS_SHOWN = 20;
 const REMOVALS_SHOWN = 10;
 
@@ -375,14 +399,15 @@ export function renderSealReport(report: SealReport, { timeZone }: RenderOptions
       `✅ ${entries} entries under ${seals} ${seals === 1 ? 'seal' : 'seals'} are what they were when they were sealed`,
     );
   }
-  for (const removal of removals.slice(-REMOVALS_SHOWN)) {
+  const runs = joinSteps(removals);
+  for (const { steps, ...removal } of runs.slice(-REMOVALS_SHOWN)) {
     const n = removal.entries;
     lines.push(
-      `ℹ️  ${n} sealed ${n === 1 ? 'entry was' : 'entries were'} removed or changed by ${removal.kind} (${removal.what}), ${formatTime(removal.at, timeZone)}, by ${removal.by}, database user ${removal.dbUser}`,
+      `ℹ️  ${n} sealed ${n === 1 ? 'entry was' : 'entries were'} removed or changed by ${removal.kind} (${removal.what}), ${formatTime(removal.at, timeZone)}, by ${removal.by}, database user ${removal.dbUser}${steps > 1 ? `, in ${steps} steps` : ''}`,
     );
   }
-  if (removals.length > REMOVALS_SHOWN) {
-    lines.push(`ℹ️  and ${removals.length - REMOVALS_SHOWN} older removals`);
+  if (runs.length > REMOVALS_SHOWN) {
+    lines.push(`ℹ️  and ${runs.length - REMOVALS_SHOWN} older removals`);
   }
   if (waiting > 0) {
     lines.push(

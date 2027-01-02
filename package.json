@@ -30,6 +30,7 @@
     "coverage": "npm test -- --coverage",
     "measure": "vitest run --project measure",
     "bench": "vitest run --project bench",
+    "scale": "vitest run --project scale",
     "links": "vitest run --project links",
     "db:up": "docker compose -f demo/docker-compose.yml up -d --wait",
     "db:down": "docker compose -f demo/docker-compose.yml down"

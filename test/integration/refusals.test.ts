@@ -221,7 +221,7 @@ describe('the app role', () => {
       'select * from unwind.change',
       'delete from unwind.action',
       "select unwind.untrack('products')",
-      "select unwind.prune('30 days')",
+      "select unwind.prune_step('30 days')",
       "select unwind.add_rule('counter', 'products', 'stock')",
     ]) {
       await expect(shop.appPool.query(sql)).rejects.toThrow('permission denied');

@@ -38,6 +38,7 @@ export {
 export {
   describeAction,
   getAction,
+  listActionPage,
   listActions,
   renderAction,
   renderActions,

@@ -1,3 +1,4 @@
+import { cpus } from 'node:os';
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
 import { postgresImage } from '../support/postgres.js';
 import pg from 'pg';
@@ -17,6 +18,8 @@ export interface Server {
 export async function startServer(): Promise<Server> {
   const container = await new PostgreSqlContainer(postgresImage('16'))
     .withCommand(['postgres'])
+    // Docker gives 64 MB, and PostgreSQL needs more when several processes share the work.
+    .withSharedMemorySize(1024 ** 3)
     .start();
   const admin = new pg.Pool({ connectionString: container.getConnectionUri() });
   const pools = [admin];
@@ -45,4 +48,11 @@ export async function startServer(): Promise<Server> {
       await container.stop();
     },
   };
+}
+
+/** What the numbers were measured on. */
+export async function describeMachine({ shell }: Server): Promise<string> {
+  const processors = (await shell('nproc')).trim();
+  const version = /[\d.]+/.exec(await shell('postgres --version'))?.[0] ?? '';
+  return `PostgreSQL ${version} with its default settings, in Docker with ${processors} processors of a ${cpus()[0]?.model.trim() ?? 'computer'}, and Node ${process.versions.node}`;
 }

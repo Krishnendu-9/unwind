@@ -7,7 +7,7 @@ import {
   describeResult,
   findUndoRequest,
   getAction,
-  listActions,
+  listActionPage,
   listRules,
   plan,
   planApproved,
@@ -168,15 +168,14 @@ export function addRoutes(
       const { query } = request;
       const limit = Number(query.limit ?? PAGE);
       const filter = {
-        // One more, to know whether there are others.
-        limit: limit + 1,
+        limit,
         ...(query.before === undefined ? {} : { before: Number(query.before) }),
         ...(query.actor === undefined ? {} : { actor: query.actor }),
       };
-      const found = await readInTurn(lists, request, reply, (limits) =>
-        listActions(pool, filter, limits),
+      const { actions, next } = await readInTurn(lists, request, reply, (limits) =>
+        listActionPage(pool, filter, limits),
       );
-      return { actions: found.slice(0, limit).map(toLine), more: found.length > limit };
+      return { actions: actions.map(toLine), more: next !== null, next };
     },
   );
 

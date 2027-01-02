@@ -1,12 +1,7 @@
-import type { ActionLine } from '@unwind/server';
+import type { ActionLine, ActionList } from '@unwind/server';
 import { useEffect, useState } from 'react';
 import { messageOf, type Api } from './api.js';
 import { Heading, Icon, Problem, Time } from './parts.js';
-
-interface Found {
-  actions: ActionLine[];
-  more: boolean;
-}
 
 const DAY = new Intl.DateTimeFormat(undefined, { dateStyle: 'full' });
 
@@ -47,7 +42,7 @@ export function ActionListPage({
 }): React.JSX.Element {
   const [typed, setTyped] = useState('');
   const [actor, setActor] = useState('');
-  const [found, setFound] = useState<Found>();
+  const [found, setFound] = useState<ActionList>();
   const [problem, setProblem] = useState<string>();
 
   useEffect(() => {
@@ -70,15 +65,14 @@ export function ActionListPage({
     };
   }, [api, actor]);
 
-  async function showOlder({ actions }: Found): Promise<void> {
-    const last = actions.at(-1);
-    if (!last) {
+  async function showOlder({ actions, next }: ActionList): Promise<void> {
+    if (next === null) {
       return;
     }
     try {
-      const older = await api.listActions({ actor, before: last.id });
+      const older = await api.listActions({ actor, before: next });
       setProblem(undefined);
-      setFound({ actions: [...actions, ...older.actions], more: older.more });
+      setFound({ ...older, actions: [...actions, ...older.actions] });
     } catch (error) {
       setProblem(messageOf(error));
     }
@@ -145,7 +139,13 @@ export function ActionListPage({
       {problem !== undefined && <Problem>{problem}</Problem>}
       {!found && problem === undefined && <p role="status">Loading…</p>}
       {found?.actions.length === 0 && (
-        <p>{actor === '' ? 'Nothing has been recorded yet.' : `Nothing was done by ${actor}.`}</p>
+        <p>
+          {found.more
+            ? 'Nothing here for your account lately.'
+            : actor === ''
+              ? 'Nothing has been recorded yet.'
+              : `Nothing was done by ${actor}.`}
+        </p>
       )}
       {byDay(found?.actions ?? []).map(({ day, actions }) => (
         <section key={day} className="log">

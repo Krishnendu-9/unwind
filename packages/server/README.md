@@ -6,17 +6,17 @@ Every address needs the header `Authorization: Bearer <token>`. Bodies and answe
 gets an account of its own, such as `npx unwind user add nightly-check --role viewer`. A `viewer` may
 use every address that has no role next to it.
 
-| Address                       | What it does                                                                      |
-| ----------------------------- | --------------------------------------------------------------------------------- |
-| `GET /api/me`                 | The name and role of your account, and when its token runs out                    |
-| `GET /api/actions`            | Newest first. Takes `limit` (up to 200), `before` (an id) and `actor`             |
-| `GET /api/actions/:id`        | One action with every row it changed                                              |
-| `POST /api/actions/:id/plan`  | The preview, in plain words. Changes nothing                                      |
-| `POST /api/actions/:id/apply` | Undoes it. Needs `fingerprint` and `items`, and takes `answers`. Role: `operator` |
-| `GET /api/rules`              | All rules                                                                         |
-| `POST /api/rules`             | Adds a rule, such as `{"kind":"counter","table":…,"column":…}`. Role: `admin`     |
-| `POST /api/rules/:id/approve` | Uses a suggested or rejected rule. Role: `admin`                                  |
-| `POST /api/rules/:id/reject`  | Stops using a rule. Role: `admin`                                                 |
+| Address                       | What it does                                                                            |
+| ----------------------------- | --------------------------------------------------------------------------------------- |
+| `GET /api/me`                 | The name and role of your account, and when its token runs out                          |
+| `GET /api/actions`            | Newest first. Takes `limit` (up to 200), `before` (`next` of the last page) and `actor` |
+| `GET /api/actions/:id`        | One action with every row it changed                                                    |
+| `POST /api/actions/:id/plan`  | The preview, in plain words. Changes nothing                                            |
+| `POST /api/actions/:id/apply` | Undoes it. Needs `fingerprint` and `items`, and takes `answers`. Role: `operator`       |
+| `GET /api/rules`              | All rules                                                                               |
+| `POST /api/rules`             | Adds a rule, such as `{"kind":"counter","table":…,"column":…}`. Role: `admin`           |
+| `POST /api/rules/:id/approve` | Uses a suggested or rejected rule. Role: `admin`                                        |
+| `POST /api/rules/:id/reject`  | Stops using a rule. Role: `admin`                                                       |
 
 These are outside `/api`:
 

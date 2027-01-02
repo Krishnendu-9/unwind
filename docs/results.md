@@ -209,25 +209,25 @@ Measured on PostgreSQL 16.16 with its default settings, in Docker with 4 process
 
 ### Small transactions
 
-| Work           | At the same time | Per second, off     | Per second, on      | Change | Typical time    | Slowest 1%       |
-| -------------- | ---------------- | ------------------- | ------------------- | ------ | --------------- | ---------------- |
-| Sell one item  | 1                | 688 (654–722)       | 474 (455–519)       | −31%   | 1.3 ms → 1.8 ms | 3.8 ms → 5.1 ms  |
-| Sell one item  | 8                | 3,119 (2,993–3,145) | 2,090 (1,950–2,614) | −33%   | 2.3 ms → 3.3 ms | 5.3 ms → 9.7 ms  |
-| Place an order | 1                | 577 (551–598)       | 382 (357–394)       | −34%   | 1.6 ms → 2.3 ms | 4.2 ms → 6.1 ms  |
-| Place an order | 8                | 2,293 (1,643–3,466) | 1,292 (1,131–1,895) | −44%   | 2.7 ms → 5.2 ms | 9.9 ms → 15.2 ms |
+| Work           | At the same time | Per second, off     | Per second, on      | Change | Typical time    | Slowest 1%        |
+| -------------- | ---------------- | ------------------- | ------------------- | ------ | --------------- | ----------------- |
+| Sell one item  | 1                | 696 (687–764)       | 473 (421–627)       | −32%   | 1.4 ms → 1.8 ms | 3.3 ms → 4.3 ms   |
+| Sell one item  | 8                | 3,315 (3,179–3,841) | 1,916 (1,893–2,675) | −42%   | 2.2 ms → 3.5 ms | 4.9 ms → 9.0 ms   |
+| Place an order | 1                | 627 (583–648)       | 399 (370–411)       | −36%   | 1.5 ms → 2.4 ms | 3.3 ms → 4.9 ms   |
+| Place an order | 8                | 2,657 (356–2,882)   | 1,190 (130–1,603)   | −55%   | 2.6 ms → 5.4 ms | 98.4 ms → 29.7 ms |
 
 ### One statement that changes 10,000 rows
 
 | Tracking off | Tracking on | Change | Extra time for each row |
 | ------------ | ----------- | ------ | ----------------------- |
-| 63.6 ms      | 1.1 s       | 17×    | 100 µs                  |
+| 67.7 ms      | 1.2 s       | 18×    | 115 µs                  |
 
 ### Size of the log
 
 | Changes                     | For each changed row | For a million changed rows |
 | --------------------------- | -------------------- | -------------------------- |
-| One row in each transaction | 932 bytes            | 932 MB                     |
-| Many rows in one statement  | 669 bytes            | 669 MB                     |
+| One row in each transaction | 933 bytes            | 933 MB                     |
+| Many rows in one statement  | 657 bytes            | 657 MB                     |
 
 Measured with 100,000 rows each, and calculated for a million.
 
@@ -235,19 +235,20 @@ Measured with 100,000 rows each, and calculated for a million.
 
 | Products | Orders that copied it | Read the log | Decide  | Undo everything | Longest wait for a sale |
 | -------- | --------------------- | ------------ | ------- | --------------- | ----------------------- |
-| 100      | 200                   | 75.3 ms      | 4.6 ms  | 315 ms          | 176 ms                  |
-| 1,000    | 2,000                 | 449 ms       | 27.7 ms | 2.3 s           | 1.3 s                   |
-| 10,000   | 20,000                | 2.4 s        | 325 ms  | 17.8 s          | 10.1 s                  |
+| 100      | 200                   | 104 ms       | 5.9 ms  | 398 ms          | 231 ms                  |
+| 1,000    | 2,000                 | 465 ms       | 32.8 ms | 2.2 s           | 1.2 s                   |
+| 10,000   | 20,000                | 2.7 s        | 340 ms  | 17.3 s          | 9.6 s                   |
 
-The log held 353,226 other entries before this.
+The log held 343,071 other entries before this.
 
 <!-- cost:end -->
 
 ### What this means
 
-- **Small transactions get slower, but stay quick.** Each took 0.5 to 2.5 ms longer here. The server
-  handled 31% to 44% fewer of them. Earlier full runs gave 37% to 52%, 46% to 56% and 17% to 45%,
-  although recording works the same, so take these as rough sizes.
+- **Small transactions get slower, but stay quick.** Each took 0.4 to 2.8 ms longer here. The server
+  handled 32% to 55% fewer of them. Earlier full runs gave 31% to 44%, 37% to 52%, 46% to 56% and 17% to
+  45%, although recording works almost the same, so take these as rough sizes. With eight orders at the same
+  time, one run stood still for a while, also without tracking, so the slowest 1% there says nothing.
 - **Large changes pay the most.** Tracking adds 0.1 to 0.2 milliseconds for each changed row.
   A nightly job that rewrites a whole table becomes many times slower.
 - **The log grows by roughly 1 GB for a million changes to this shop's products.** Each entry holds the
@@ -258,10 +259,54 @@ The log held 353,226 other entries before this.
 - **The security checks made undoing slower.** The database now compares every undo with its own log
   before it accepts it. We ran the version from before these checks once, side by side. An undo of 300 rows
   then took about twice as long with them, and one of 30,000 rows about a third longer. Since then, they
-  ask about foreign code once for all tables, and the times above are 21% to 32% shorter than before
-  that. We didn't run the oldest version again. For tracking, we saw no clear difference.
+  ask about foreign code once for all tables, and that made the times 21% to 32% shorter when
+  we measured it. We didn't run the oldest version again. For tracking, we saw no clear difference.
 - **The computer was also doing other work.** Compare off with on, rather than reading the numbers as
   what your server will do. Rows here are small, and the tables fit in memory.
+
+## What if the log is very large?
+
+**How it was measured.** The same shop, with a log that was filled as if orders had come in evenly for
+100 days: each one takes four products from the stock, so it has five entries. Then the usual things are
+done, once each, in a small log and in a very large one. To repeat it, use `npm run scale`.
+
+<!-- scale:start -->
+
+Measured on PostgreSQL 16.16 with its default settings, in Docker with 4 processors of a 12th Gen Intel(R) Core(TM) i5-12450H, and Node 26.15.1.
+
+|                                                         | 100,000 entries | 10,000,000 entries |
+| ------------------------------------------------------- | --------------- | ------------------ |
+| Size of the log, with its indexes                       | 78 MB           | 6.7 GB             |
+| List the newest 50 actions                              | 10.6 ms         | 27.5 ms            |
+| List one person's newest 50                             | 7.9 ms          | 33.8 ms            |
+| The first page of an account that may see none of them  | 109 ms          | 229 ms             |
+| Preview an action from the middle                       | 89.6 ms         | 1.3 s              |
+| Preview a wrong price for 100 products, with 100 orders | 82.5 ms         | 123 ms             |
+| Undo it                                                 | 396 ms          | 660 ms             |
+| Seal the whole log for the first time                   | 5.9 s           | 423.4 s            |
+| Seal what is new                                        | 38.4 ms         | 636 ms             |
+| Check all seals                                         | 4.0 s           | 355.2 s            |
+| Delete the oldest tenth                                 | 765 ms          | 56.0 s             |
+| The longest transaction of that                         | 745 ms          | 4.1 s              |
+
+<!-- scale:end -->
+
+**What this means.**
+
+- **Previews and undos depend on what came after the mistake,** not on how old the log is. The preview from the
+  middle was the first to read that part from the disk.
+- **Sealing and checking everything takes minutes,** and grows with the log. What is new since the last seal
+  takes less than a second, so run `unwind seal` often from the start.
+- **Deleting goes in steps.** All of it took a minute, but no single transaction more than about four seconds.
+
+**What it doesn't say.**
+
+- **Another program was running** during the first rows of the large log, up to and including the undo. They
+  are rather too slow than too fast. Everything was measured once.
+- **Whether recording gets slower.** In this run, placing orders was four times as slow with the large log. We
+  left that out of the table, because we can't tell how much of it came from the other program. Some of it may
+  be real: the indexes no longer fit in the memory that PostgreSQL uses by default. Measure it on your own
+  server if your log gets this large.
 
 ## Can an AI find the copies and counters?
 

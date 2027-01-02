@@ -1,4 +1,4 @@
-import { apply, forget, plan, prune } from '@unwind/core';
+import { apply, forget, plan, prune, sealLog } from '@unwind/core';
 import type pg from 'pg';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act as runSql, outline, placeOrder } from '../support/actions.js';
@@ -107,7 +107,76 @@ describe('prune', () => {
     expect((await apply(pool, mistake, await plan(pool, mistake))).status).toBe('already_undone');
   });
 
+  it('goes in steps that each leave a log without gaps', async () => {
+    for (let n = 1; n <= 6; n++) {
+      await act('shop', `Sale ${n}`, `update products set stock = stock - ${n}`);
+    }
+    await sealLog(pool);
+    await age('40 days');
+    const recent = await act('priya', 'Recent', 'update products set price = 2 where id = 1');
+    // Nothing is sealed twice, and aging changed what was sealed. So only the numbers are compared.
+    const all = await prune(pool, '30 days', { dryRun: true });
+    const left: number[][] = [];
+    const counts = await prune(pool, '30 days', {
+      step: 5,
+      onStep: async () => {
+        left.push(
+          await column<number>('select distinct action_id::int from unwind.change order by 1'),
+        );
+      },
+    });
+    expect(counts).toEqual(all);
+    expect(left.length).toBeGreaterThan(2);
+    for (const [n, ids] of left.entries()) {
+      // What is left is always the newest part, without an action missing in between.
+      const before = left[n - 1] ?? ids;
+      expect(before.slice(-ids.length)).toEqual(ids);
+      expect(
+        await column(
+          'select count(*)::int from unwind.change c where not exists (select from unwind.action a where a.id = c.action_id)',
+        ),
+      ).toEqual([0]);
+    }
+    expect(await column('select id::int from unwind.action')).toEqual([recent]);
+  });
+
+  it('takes a large action as a whole, even if it has more changes than a step', async () => {
+    await pool.query(`insert into products (name, category, price, stock)
+      select 'Hat ' || n, 'hats', 5, 1 from generate_series(1, 30) n`);
+    await act('rahul', 'Large', 'update products set price = 7');
+    await act('rahul', 'Small', 'update products set price = 8 where id = 1');
+    await age('40 days');
+    const sizes: number[] = [];
+    await prune(pool, '30 days', { step: 4, onStep: ({ changes }) => void sizes.push(changes) });
+    expect(sizes).toContain(32);
+    expect(await column('select count(*)::int from unwind.action')).toEqual([0]);
+  });
+
+  it('keeps an action that was still going on at that time, and everything after its start', async () => {
+    await withConnection(pool, async (slow) => {
+      await act('shop', 'Before', 'update products set stock = 90 where id = 2');
+      await slow.query('begin');
+      await slow.query("update customers set email = 'new@example.test' where id = 1");
+      await act('shop', 'Meanwhile', 'update products set stock = 80 where id = 2');
+      await slow.query('update products set stock = 70 where id = 1');
+      await slow.query('commit');
+      await age('40 days');
+      await pool.query(
+        'update unwind.change set created_at = now() where id = (select max(id) from unwind.change)',
+      );
+      for (const step of [1, 100]) {
+        const dry = await prune(pool, '30 days', { dryRun: true });
+        expect(await prune(pool, '30 days', { step })).toEqual(dry);
+        expect(await column('select label from unwind.action order by id')).toEqual([
+          null,
+          'Meanwhile',
+        ]);
+      }
+    });
+  });
+
   it('refuses to delete very recent actions', async () => {
+    await expect(prune(pool, '10 minutes', { dryRun: true })).rejects.toThrow('an hour old');
     await expect(prune(pool, '10 minutes')).rejects.toThrow('at least an hour old');
   });
 });
@@ -214,14 +283,15 @@ describe('forget', () => {
     await expect(forget(pool, 'nonsense', { id: 1 })).rejects.toThrow('There is no table nonsense');
   });
 
-  it.each(['select unwind.prune($$30 days$$)', "select unwind.forget('customers', $${}$$)"])(
-    'is not for the operator, and nor is prune: %s',
-    async (sql) => {
-      await withConnection(pool, async (client) => {
-        await client.query('begin');
-        await client.query('set local role unwind_operator');
-        await expect(client.query(sql)).rejects.toThrow('permission denied');
-      });
-    },
-  );
+  it.each([
+    'select unwind.prune_step($$30 days$$)',
+    'select unwind.count_old($$30 days$$)',
+    "select unwind.forget('customers', $${}$$)",
+  ])('is not for the operator, and nor is prune: %s', async (sql) => {
+    await withConnection(pool, async (client) => {
+      await client.query('begin');
+      await client.query('set local role unwind_operator');
+      await expect(client.query(sql)).rejects.toThrow('permission denied');
+    });
+  });
 });

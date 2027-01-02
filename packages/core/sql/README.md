@@ -18,6 +18,7 @@ older file can therefore hold an older version of a function. This is where the 
 | `cells`                | [005_rules.sql](migrations/005_rules.sql)                   |
 | `check_rule`           | [015_postgres_18.sql](migrations/015_postgres_18.sql)       |
 | `check_rule_columns`   | [010_unrecorded.sql](migrations/010_unrecorded.sql)         |
+| `count_old`            | [022_prune_in_steps.sql](migrations/022_prune_in_steps.sql) |
 | `current_action`       | [002_capture.sql](migrations/002_capture.sql)               |
 | `current_cells`        | [010_unrecorded.sql](migrations/010_unrecorded.sql)         |
 | `decide_rule`          | [008_rule_approval.sql](migrations/008_rule_approval.sql)   |
@@ -28,6 +29,7 @@ older file can therefore hold an older version of a function. This is where the 
 | `ensure_action`        | [011_confirm_undo.sql](migrations/011_confirm_undo.sql)     |
 | `exact_time`           | [016_seals.sql](migrations/016_seals.sql)                   |
 | `find_account`         | [021_account_tables.sql](migrations/021_account_tables.sql) |
+| `find_cut`             | [022_prune_in_steps.sql](migrations/022_prune_in_steps.sql) |
 | `find_undo_request`    | [017_account_safety.sql](migrations/017_account_safety.sql) |
 | `finish_undo`          | [019_confirmations.sql](migrations/019_confirmations.sql)   |
 | `foreign_code`         | [012_foreign_code.sql](migrations/012_foreign_code.sql)     |
@@ -48,8 +50,9 @@ older file can therefore hold an older version of a function. This is where the 
 | `on_rule_change`       | [010_unrecorded.sql](migrations/010_unrecorded.sql)         |
 | `on_table_tracked`     | [010_unrecorded.sql](migrations/010_unrecorded.sql)         |
 | `primary_key`          | [003_tracking.sql](migrations/003_tracking.sql)             |
-| `prune`                | [016_seals.sql](migrations/016_seals.sql)                   |
-| `prune_entries`        | [007_housekeeping.sql](migrations/007_housekeeping.sql)     |
+| `prune_cutoff`         | [022_prune_in_steps.sql](migrations/022_prune_in_steps.sql) |
+| `prune_entries`        | [022_prune_in_steps.sql](migrations/022_prune_in_steps.sql) |
+| `prune_step`           | [022_prune_in_steps.sql](migrations/022_prune_in_steps.sql) |
 | `qualified_name`       | [003_tracking.sql](migrations/003_tracking.sql)             |
 | `record_attempt`       | [006_apply.sql](migrations/006_apply.sql)                   |
 | `record_refusal`       | [013_refusal_limits.sql](migrations/013_refusal_limits.sql) |

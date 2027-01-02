@@ -13,6 +13,8 @@ What is new in each version of Unwind, with the newest version first.
 
 ### Changed
 
+- `unwind prune` goes in steps of about 50,000 entries and no longer reads what it keeps. If it is stopped,
+  what was deleted so far stays deleted, and the rest of the log is complete.
 - `unwind seal` also covers who asked for and who confirmed a large undo.
 - `unwind forget` withdraws undos that still wait for a second person, because they can name the row.
 - This version changes the database. Run `unwind init` and restart `unwind serve` together.
@@ -21,6 +23,7 @@ What is new in each version of Unwind, with the newest version first.
 
 - Lists of actions wait for their turn too, and stop when nobody waits for them any more. Before, a few
   people who reloaded the page often could take every connection to the database.
+- Previews and undos of recent actions stay fast in a log with millions of entries.
 - The actions of one person are found without reading everyone else's.
 - An undo that was saved is no longer reported as an error if the check for late copies fails after it.
 - If a confirmed undo fails, for example because a row is locked, it can be confirmed again. Before, the

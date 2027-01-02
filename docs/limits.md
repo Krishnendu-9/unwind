@@ -102,6 +102,7 @@ What Unwind cannot see or does not support. This list grows as each part is buil
 - An account sees every tracked table, with old and new values, unless it was added with `--tables` or a `redact` rule keeps a column out of the log.
 - With `--tables`, an account sees only actions that changed nothing else. It can't undo what would involve another table, such as a wrong price that orders copied. Somebody who sees both has to do that. It still sees that there are other tables: a warning or the reason for a failed undo can name one. It never sees their rows.
 - Only the server checks which tables an account may see, as with roles. Choosing single columns or rows isn't possible. What the app reports as refused because of a visible row is shown as the app wrote it.
+- For an account with `--tables`, one page of the list looks back through at most 20,000 actions. If it may see none of these, the page says so, and the next one goes on from there.
 - If an app's trigger writes to a hidden table during an undo, the person who did the undo won't see that undo in the list.
 - One person can undo anything alone, unless the server was started with `--second-person-over <rows>`. Then a larger undo waits until somebody else confirms it. A request counts for a day.
 - The limit is for one undo. Someone could undo several smaller actions one after another. It also doesn't count for the command line.
@@ -136,6 +137,8 @@ What Unwind cannot see or does not support. This list grows as each part is buil
 
 ## Removing data from the log
 
+- In a log with 10 million entries, the first `unwind seal` took 7 minutes, and each `unwind verify` 6. Later seals only read what is new.
+- `prune` makes room for new entries, but the files of the log don't get smaller by themselves. Only `vacuum full` does that, and it locks the log and so every tracked table while it runs.
 - An action that was deleted with `prune` can't be undone. Nor can anything that `forget` erased.
 - `prune` can't see transactions that are still open. If one stays open longer than the age you give, a later change to the same row as a mistake could already be gone when it commits. Choose an age well above your longest transaction. Less than an hour isn't allowed.
 - `forget` also withdraws every undo that still waits for a second person, because these requests name rows. Whoever asked has to ask again.

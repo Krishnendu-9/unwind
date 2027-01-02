@@ -8,22 +8,52 @@ export interface PruneResult {
   changes: number;
 }
 
+export interface PruneOptions {
+  /** Only counts what would go. */
+  dryRun?: boolean;
+  /** About how many changes to delete in one transaction. An action always goes as a whole. */
+  step?: number;
+  /** Hears about each transaction, once it was committed. */
+  onStep?: (deleted: PruneResult) => unknown;
+}
+
 /**
  * Deletes old actions from the log. They can't be undone afterwards. `olderThan` is a PostgreSQL
- * interval, such as `30 days`. With `dryRun`, it only counts.
+ * interval, such as `30 days`.
+ *
+ * It starts with the oldest and goes in steps, because one long transaction would keep PostgreSQL
+ * from cleaning up anywhere in the database. If it is stopped in between, what is left is a complete
+ * log of everything since then.
  */
 export async function prune(
   pool: Pool,
   olderThan: string,
-  { dryRun = false }: { dryRun?: boolean } = {},
+  { dryRun = false, step = 50_000, onStep }: PruneOptions = {},
 ): Promise<PruneResult> {
-  return tryOut(pool, dryRun, async (query) => {
-    const [row] = await query<{ actions: string; changes: string }>(
-      'select actions, changes from unwind.prune($1::interval)',
-      [olderThan],
+  if (dryRun) {
+    return countOld(pool, olderThan);
+  }
+  const total: PruneResult = { actions: 0, changes: 0 };
+  for (let more = true; more;) {
+    const { rows } = await pool.query<{ actions: string; changes: string; more: boolean }>(
+      'select actions, changes, more from unwind.prune_step($1::interval, $2)',
+      [olderThan, step],
     );
-    return { actions: Number(row?.actions), changes: Number(row?.changes) };
-  });
+    const deleted = { actions: Number(rows[0]?.actions), changes: Number(rows[0]?.changes) };
+    total.actions += deleted.actions;
+    total.changes += deleted.changes;
+    more = rows[0]?.more ?? false;
+    await onStep?.(deleted);
+  }
+  return total;
+}
+
+async function countOld(pool: Pool, olderThan: string): Promise<PruneResult> {
+  const { rows } = await pool.query<{ actions: string; changes: string }>(
+    'select actions, changes from unwind.count_old($1::interval)',
+    [olderThan],
+  );
+  return { actions: Number(rows[0]?.actions), changes: Number(rows[0]?.changes) };
 }
 
 export interface ForgetResult {

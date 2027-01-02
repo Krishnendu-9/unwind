@@ -916,3 +916,8 @@ Each entry says what was chosen, what else was considered, and why.
 
 **Chosen:** an account can have a list of tables. It sees an action only if the action changed nothing else, and an undo that would involve another table is refused. **Alternative:** show the visible part of every action.
 **Why:** a support team that corrects orders has no reason to see payments. Showing half of an action would invite someone to undo half of it, and the preview couldn't say what is missing without saying what it is. An action that is hidden gives the same answer as one that doesn't exist. The check is part of reading the log, where every preview and undo starts, and runs in the same transaction. The server makes it and not the database, like the check of the role: the database only knows the server's own user. An admin sees everything, because rules decide about every table.
+
+### 178. Delete the past in steps, and no partitions
+
+**Chosen:** `unwind prune` finds out first what can go, and then deletes about 50,000 entries in each transaction. **Alternative:** partitions of the log by month, which can be dropped at once.
+**Why:** it used to be one transaction, which also read everything that stays. With 10 million entries, deleting a tenth took 78 seconds, a third of it for reading. Now the work depends on what goes, and each step gives back its locks. Partitions would be faster still, but they cost more than they give here. Before PostgreSQL 17, a partitioned table can't number its own rows. The seals rely on a trigger that sees every deleted entry, and dropping a partition doesn't fire it. An action and its changes could lie in different months. And every log that exists would have to be copied. Whoever deletes the past every night never has much to delete.

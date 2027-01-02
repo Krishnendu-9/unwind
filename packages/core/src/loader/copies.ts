@@ -99,7 +99,7 @@ async function findCopies(
        ) as key
        from unwind.change c
        where c.table_name = $4 and c.action_id <> $5 and c.op <> 'D'
-         and c.id > (select min(since) from unnest($2::bigint[]) since)
+         and c.id > $8
          and (c.op = 'I' or $6 = any (c.changed_cols) or exists (
            select from unwind.targeted_column t
            where t.action_id = c.action_id and t.table_name = c.table_name and t.column_name = $6))
@@ -118,6 +118,9 @@ async function findCopies(
       actionId,
       rule.column,
       rowsToRead(limits),
+      // As a value of its own. From a subquery, PostgreSQL can't tell that it is near the end of the
+      // log, and would read every entry about this table.
+      wanted.reduce((first, { source }) => Math.min(first, source.since), Infinity),
     ],
   );
   assertNotTooMany(rows, actionId, limits);

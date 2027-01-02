@@ -57,8 +57,8 @@ In 6,511 of the days, the mistake had changed something.
   If a customer was deleted by mistake and their order was refused, no undo can bring that order back.
 - **In an app that somebody else wrote**, the feed reader Miniflux, it undid "mark everything as read" and
   a deleted category. Nothing in the app was changed for it.
-- **Recording has a price.** Small transactions took 0.5 to 2.5 ms longer, and a statement that changes
-  10,000 rows took 17 times as long.
+- **Recording has a price.** Small transactions took 0.4 to 2.8 ms longer, and a statement that changes
+  10,000 rows took 18 times as long.
 
 [Results](docs/results.md) has all numbers, how they were measured and what they don't show.
 

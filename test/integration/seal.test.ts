@@ -379,6 +379,24 @@ describe('removing data on purpose', () => {
     expect(await verifyLog(pool)).toMatchObject({ seals: 2, waiting: 0, problems: [] });
   });
 
+  it('mentions a prune in several steps only once', async () => {
+    for (let n = 0; n < 6; n++) {
+      await act('update products set stock = stock - 1');
+    }
+    await sealLog(pool);
+    await pool.query(`update unwind.action set created_at = created_at - interval '40 days', xact_start = xact_start - interval '40 days';
+      update unwind.change set created_at = created_at - interval '40 days'`);
+    await prune(pool, '30 days', { step: 2 });
+    const report = await verifyLog(pool);
+    expect(wrong(report)).toBe('');
+    expect(report.removals.length).toBeGreaterThan(2);
+    const entries = report.removals.reduce((sum, removal) => sum + removal.entries, 0);
+    const text = renderSealReport(report);
+    expect(text.match(/prune/g)).toHaveLength(1);
+    expect(text).toContain(`${entries} sealed entries were removed or changed by prune`);
+    expect(text).toContain(`, in ${report.removals.length} steps`);
+  });
+
   it('does not take much longer for a large log', async () => {
     await act(
       "insert into products (name, category, price) select 'P' || n, 'x', 1 from generate_series(1, 20000) n",

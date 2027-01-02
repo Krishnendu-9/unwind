@@ -61,6 +61,50 @@ export async function listActions(
   );
 }
 
+export interface ActionPage {
+  actions: ActionSummary[];
+  /** Give this as `before` to go on from there. Null if there is nothing older. */
+  next: number | null;
+}
+
+/**
+ * How many actions are looked through for one page if some of them stay hidden. Without this, an
+ * account that may see almost none would have the whole log read.
+ */
+const LOOK_BACK = 20_000;
+
+/** Like `listActions`, for somebody who turns the pages. A page can be empty and not be the last. */
+export async function listActionPage(
+  pool: Pool,
+  { actor, before, limit = 20 }: Omit<ActionFilter, 'since'>,
+  { tables, ...limits }: TimeLimits & Access = {},
+): Promise<ActionPage> {
+  return inTransaction(
+    pool,
+    async (tx) => {
+      const { rows } = await tx.query<{ first: number; last: number }>(
+        `select coalesce(min(id), 0)::int as first, coalesce(max(id), 0)::int as last
+         from unwind.action`,
+      );
+      const { first = 0, last = 0 } = rows[0] ?? {};
+      const newest = Math.min(before ?? Infinity, last + 1);
+      const from = tables ? Math.max(first, newest - LOOK_BACK) : first;
+      const found = await loadSummaries(
+        tx,
+        `($1::text is null or actor = $1) and id >= $2 and id < $3
+         and ${isSeen('action.id', '$5')} order by id desc limit $4`,
+        // One more, to know whether there are others.
+        [actor ?? null, from, newest, limit + 1, tables ?? null],
+      );
+      const actions = found.slice(0, limit);
+      const end = found.length > limit ? (actions.at(-1)?.id ?? null) : null;
+      return { actions, next: end ?? (from > first ? from : null) };
+    },
+    'isolation level repeatable read read only',
+    limits,
+  );
+}
+
 export interface ChangedRow {
   table: string;
   op: 'I' | 'U' | 'D';

@@ -35,8 +35,10 @@ export interface ActionLine {
 
 export interface ActionList {
   actions: ActionLine[];
-  /** Whether there are older ones. */
+  /** Whether there may be older ones. */
   more: boolean;
+  /** For these, give this as `before`. A page can have no actions and not be the last one. */
+  next: number | null;
 }
 
 /** What a person approved. The answers only count for the preview with this fingerprint. */

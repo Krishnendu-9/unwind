@@ -105,9 +105,19 @@ export default defineConfig({
         resolve,
         test: {
           name: 'bench',
-          include: ['test/bench/**/*.measure.ts'],
+          include: ['test/bench/cost.measure.ts'],
           testTimeout: 1_800_000,
           hookTimeout: 60_000,
+        },
+      },
+      {
+        // Only runs through `npm run scale`. It fills a log with ten million entries first.
+        resolve,
+        test: {
+          name: 'scale',
+          include: ['test/bench/scale.measure.ts'],
+          testTimeout: 90 * MINUTE,
+          hookTimeout: MINUTE,
         },
       },
       {
